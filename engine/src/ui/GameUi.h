@@ -411,9 +411,27 @@ private:
     bool _historyOpen = false;
     bool _touchMode = false;
     int _historyTop = 0;
-    static constexpr int kHistoryRows = 16;
+    static constexpr int kHistoryRows = 16, kHistoryBar = 16;
     Rect HistoryButton() const { return { MapLeft(), kStatusY, 16, kStatusH }; }
     Rect HistoryBox() const { const Rect m = MapRect(); return { m.x + 16, kStatusY + kStatusH, m.w - 16, 10 * kHistoryRows + 6 }; }
+    Rect HistoryScrollbar() const
+    {
+        const Rect b = HistoryBox();
+        return { b.x + b.w - 1 - kHistoryBar, b.y + 1, kHistoryBar, b.h - 2 };
+    }
+    Rect HistoryUpArrow() const { const Rect r = HistoryScrollbar(); return { r.x, r.y, r.w, kHistoryBar }; }
+    Rect HistoryDownArrow() const { const Rect r = HistoryScrollbar(); return { r.x, r.y + r.h - kHistoryBar, r.w, kHistoryBar }; }
+    Rect HistoryTrack() const { const Rect r = HistoryScrollbar(); return { r.x, r.y + kHistoryBar, r.w, r.h - 2 * kHistoryBar }; }
+    int HistoryMaxTop() const { return std::max(0, static_cast<int>(_history.size()) - kHistoryRows); }
+    Rect HistoryThumb() const
+    {
+        const Rect t = HistoryTrack();
+        const int maxTop = HistoryMaxTop();
+        return { t.x, t.y + (maxTop > 0 ? (t.h - kHistoryBar) * std::clamp(_historyTop, 0, maxTop) / maxTop : 0), kHistoryBar, kHistoryBar };
+    }
+    void MoveHistoryThumb(int y, int offset);
+    bool _historyBarDrag = false;
+    int _historyBarDragDY = 0;
     void DrawHistory();
     int _cascade = 0;
 };
