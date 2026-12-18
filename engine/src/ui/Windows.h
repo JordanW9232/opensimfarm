@@ -87,5 +87,6 @@ std::unique_ptr<Window> MakeFieldWindow(int field);
 std::unique_ptr<Window> MakeAirplaneWindow(int plane);
 void DrawExamineCard(Gfx& g, const Megadata* mega, const ExamineCard& card, int x, int y); // the Examine card at (x, y)
 int MapWindowSelfTest(); // the MAP window's click and viewport drag, without a screen or game files
+int MapWindowUiSelfTest(); // the same through GameUi's mouse events, without a screen or game files
 
 } // namespace osf
