@@ -2689,6 +2689,13 @@ int main(int argc, char** argv)
     }
     if (argc > 1 && std::strcmp(argv[1], "--touchtest") == 0)
         return TouchSelfTest() ? 1 : 0; // the touch gestures (no game folder needed)
+    if (argc > 1 && std::strcmp(argv[1], "--mapwindowtest") == 0)
+    {
+        // the MAP window's click-to-jump and viewport drag, direct and through GameUi's events (no game folder needed)
+        int failed = MapWindowSelfTest();
+        failed |= MapWindowUiSelfTest();
+        return failed;
+    }
     if (argc > 1 && std::strcmp(argv[1], "--graphicstest") == 0)
     {
         // Modern Render in memory: the tile smoothing on the player's tiles and the glide tracking, nothing written
