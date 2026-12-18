@@ -108,6 +108,7 @@ export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 ./build/opensimfarm --graphicstest  # Modern Render: the pixel-art upscaling of every picture, and the glides
 ./build/opensimfarm --langtest      # every built-in language: its letters, its {0} {1} ..., and that its words fit
 ./build/opensimfarm --touchtest     # the touch gestures (tap, long press, drag, pinch) on scripted fingers
+./build/opensimfarm --mapwindowtest # the MAP window's click-to-jump and viewport dragging (no game folder needed)
 ./build/opensimfarm --simulate 400  # 400 game days, with a report
 ```
 Each prints `ok` lines (or `round-trip OK` for `--selftest`) and exits with 0 when everything passed. A folder can be
