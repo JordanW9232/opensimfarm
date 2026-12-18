@@ -2927,6 +2927,12 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         if (e.button.button != SDL_BUTTON_LEFT)
             return false;
+        if (!_windows.empty())
+        {
+            Window* w = _windows.back().get();
+            if (w->Release(e.button.x / s - w->x, e.button.y / s - w->ContentY(), _ctx))
+                return true;
+        }
         if (_panelHeld >= 0 || _plantDrag)
         {
             _panelHeld = -1; // a panel arrow or the plant mark let go
@@ -2975,6 +2981,12 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
             if (!_ctx.view->CellAt(e.motion.x, e.motion.y, cx, cy))
                 cx = cy = -1;
             _ctx.sim->Herds().SetPointer(cx, cy);
+        }
+        if (!_windows.empty())
+        {
+            Window* w = _windows.back().get();
+            if (w->Drag(x - w->x, y - w->ContentY(), _ctx))
+                return true;
         }
         if (_plantDrag && _ctx.view)
         {
