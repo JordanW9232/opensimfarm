@@ -2600,3 +2600,43 @@ msgstr ""
 #: src/ui/Windows.cpp
 msgid "Original"
 msgstr ""
+
+#: src/ui/GameUi.cpp
+msgid "Freeform"
+msgstr ""
+
+#: src/ui/GameUi.cpp
+msgid "Straight"
+msgstr ""
+
+#: src/ui/GameUi.cpp
+msgid "Fill"
+msgstr ""
+
+#: src/ui/GameUi.cpp
+msgid "Outline"
+msgstr ""
+
+#: src/ui/GameUi.cpp
+msgid "Mode: {0}"
+msgstr ""
+
+#: src/ui/GameUi.cpp
+msgid "{0}  Mode: {1}  Cost: {2}"
+msgstr ""
+
+#: src/ui/GameUi.cpp
+msgid "{0}  Mode: {1}  Cost: {2}x{3}={4}"
+msgstr ""
+
+
+
+
+
+#: src/ui/GameUi.cpp
+msgid "Tap highlight: build"
+msgstr "Tap highlight: build"
+
+#: src/ui/GameUi.cpp
+msgid "Cannot build here"
+msgstr "Cannot build here"

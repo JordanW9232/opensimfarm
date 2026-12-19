@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace osf {
@@ -15,6 +16,49 @@ enum class Tool
 {
     None, Move, Examine, PavedRoad, DirtRoad, Fence, Gate, Ditch, Valve, Hay, Trough, Trees, Bulldoze, Plant, Spray, Place,
 };
+
+// How a line tool is placed. Freeform is the original click / drag behavior; Straight goes from the pressed tile to
+// the released tile along the shortest path, using the fewest turns when lengths tie; Fill builds every tile in the
+// rectangle whose opposite corners are the pressed and released tiles; Outline builds only that rectangle's perimeter.
+enum class BuildMode
+{
+    Freeform, Straight, Fill, Outline,
+};
+bool BuildModeAvailable(Tool tool); // Paved Road, Dirt Road, Fence, Ditch, Feed, Trough, Trees
+
+// The cells a tool may be placed on in the current state, and their total cost (including a bridge or AutoDoze).
+// -1 means the tool cannot be placed there. The planner uses these as walls; it does not spend or change the state.
+int BuildCellCost(const GameState& s, Simulation& sim, Tool tool, int x, int y, int param = 0);
+// Alternate modes pass through a tile already holding what the selected tool builds: an existing paved or dirt
+// road piece (or a road bridge) for either road tool, fence, ditch pieces (or a ditch's bridge), tree, feed pile,
+// or trough. Such a tile is skipped: it is not placed again, changed, or charged for.
+bool BuildShapeTileSkipped(const GameState& s, Tool tool, int x, int y);
+
+// A route from the pressed cell to the released cell, both ends included. It prefers the shortest path; among
+// equally short paths it takes the fewest turns, then turns as far from the start as possible.
+struct BuildPath
+{
+    std::vector<std::pair<int, int>> cells;
+};
+// A complete route whose every tile can be built now; empty when there is none.
+BuildPath PlanBuildPath(const GameState& s, Simulation& sim, Tool tool, int sx, int sy, int tx, int ty, int param = 0);
+// The route shown while the mouse is held after a valid start. It always stays visible, even when the full route
+// cannot be built: it avoids unusable tiles when it can, and falls back to the plain geometric route when no such
+// route exists. An unusable start returns no preview because the press cancels the drag at once.
+BuildPath PlanStraightPreview(const GameState& s, Simulation& sim, Tool tool, int sx, int sy, int tx, int ty, int param = 0);
+// Every tile in the rectangle whose opposite corners are (sx, sy) and (tx, ty), both included. It covers the
+// rectangle whether dragged in any direction or in either corner order. Out-of-bounds endpoints return no preview.
+BuildPath PlanFillPreview(const GameState& s, int sx, int sy, int tx, int ty);
+// The perimeter of that rectangle in row-major order, with both corners and all four sides included. A rectangle
+// that is only one row or one column wide (including one tile) has every cell on its perimeter.
+BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty);
+// True only when the route has at least one tile to place and every such tile can be built now and paid for.
+// Alternate modes check this before changing anything, so an area that cannot be completed in full builds nothing.
+bool CanBuildStraightPath(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param = 0,
+                          std::string* why = nullptr);
+
+// Headless checks of the build-mode path planner and its tile rules.
+int BuildModeSelfTest();
 
 struct ToolInfo
 {

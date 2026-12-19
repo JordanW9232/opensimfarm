@@ -3525,3 +3525,43 @@ msgstr "AVANÇADO"
 #: src/ui/Windows.cpp
 msgid "Font"
 msgstr "Fonte"
+
+#: src/ui/GameUi.cpp
+msgid "Freeform"
+msgstr "Forma livre"
+
+#: src/ui/GameUi.cpp
+msgid "Straight"
+msgstr "Linha reta"
+
+#: src/ui/GameUi.cpp
+msgid "Fill"
+msgstr "Preencher"
+
+#: src/ui/GameUi.cpp
+msgid "Outline"
+msgstr "Contorno"
+
+#: src/ui/GameUi.cpp
+msgid "Mode: {0}"
+msgstr "Modo: {0}"
+
+#: src/ui/GameUi.cpp
+msgid "{0}  Mode: {1}  Cost: {2}"
+msgstr "{0}  Modo: {1}  Custo: {2}"
+
+#: src/ui/GameUi.cpp
+msgid "{0}  Mode: {1}  Cost: {2}x{3}={4}"
+msgstr "{0}  Modo: {1}  Custo: {2}x{3}={4}"
+
+
+
+
+
+#: src/ui/GameUi.cpp
+msgid "Tap highlight: build"
+msgstr "Toque o destaque: construir"
+
+#: src/ui/GameUi.cpp
+msgid "Cannot build here"
+msgstr "Não é possível construir aqui"

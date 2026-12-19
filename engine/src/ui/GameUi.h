@@ -31,6 +31,7 @@ public:
     // left out, so at 640x480 the map is 48..623 x 78..463.
     static constexpr int kMenuH = 16, kToolbarY = 16, kToolbarH = 32, kTop = 48, kStatusY = 48, kStatusH = 14, kPalTop = 48;
     static constexpr int kMapTop = 62; // no EDIT title bar (an engine change): the status row sits right under the toolbar
+    static constexpr int kBuildPickerW = 40; // compact current-mode button + dropdown arrow, over the map's top-left corner
     // the map starts right of the tool column: 48 wide as in the original, wider with the tool names shown
     int MapLeft() const { return kPaletteX + PaletteW(); }
 
@@ -40,7 +41,7 @@ public:
     void SetAudio(SoundPlayer* a) { _ctx.audio = a; }
     void SetContext(GameState* state, Simulation* sim, MapView* view) { _ctx.state = state; _ctx.sim = sim; _ctx.view = view; _ctx.mega = _g.Mega(); }
     // a new game starts with the Examine tool (checked live: chosen again after New Game; Load Game keeps the tool)
-    void ResetTool() { _tool = Tool::Examine; _moveKind = 0; }
+    void ResetTool() { CancelShapeDrag(); _tool = Tool::Examine; _moveKind = 0; _buildModeMenuOpen = false; }
     // the plain arrow pointer, for the region screen (the original keeps the game's tool pointer there, e.g. the
     // magnifier after File > New Game; user finding)
     static float ThumbFraction(float pos, float shown, int mapCells); // a scroll thumb's place along its track, 0..1
@@ -106,6 +107,8 @@ public:
     bool TouchOnMap(int x, int y);
     // a touch screen's held press moves the chosen tool (the road, fence, ditch, trees, bulldozer, the plant mark)
     bool ToolDragWanted();
+    // A phone map pan/pinch gesture takes priority over a pending build-mode endpoint drag.
+    void PhoneMapGesture(bool active);
     void SetTouchMode(bool on) { _touchMode = on; }
     // The phone layout (an engine addition for the browser version on phones and tablets; README "Phone layout"):
     // the farm fills the screen between a top bar (date, funds, the status text, the speed) and a bottom bar of large
@@ -225,10 +228,19 @@ private:
     // EDIT palette
     // One column of 24x24 icons in groups of two split by a line (the tools cut from the original's two-column
     // picture; PLANT and SPRAY drawn by the engine), the names beside them as an option. Cells 0..11 are the
-    // tools, 12 PLANT, 13 SPRAY, 15 the >> / << button right below them that shows or hides the names.
+    // tools, 12 PLANT, 13 SPRAY, 15 the >> / << button at the panel's foot.
     static constexpr int kPaletteX = 0;
     int PaletteW() const { return _toolNames ? 102 : 24; } // names in the small bold capitals (user findings Q15, Q22)
     Rect PaletteCell(int i) const;
+    // The build modes use one compact picker button over the map's top-left corner. It shows the active mode's
+    // icon and a dropdown arrow; the opened menu lists all four modes with their translated names.
+    Rect BuildModePickerCell() const;
+    Rect BuildModeMenuBox() const;
+    Rect BuildModeMenuRow(int slot) const;
+    int BuildModeMenuModeAt(int x, int y) const;
+    int BuildModeMenuWidth() const;
+    int BuildModePickerScale() const { return _phone ? std::max(1, _bs) : 1; }
+    void DrawBuildModePicker();
     // the PLANT / SPRAY lists as in the original: a light grey box with a black frame right of the column, a title
     // row, then 17-pixel rows in columns of 112 (PLANT: 2 x 8, SPRAY: 1 x 4), the box top 96 / 40 above the button
     Rect PopupBox() const;
@@ -260,7 +272,7 @@ private:
     bool FrameClick(int x, int y);       // the EDIT window's scroll arrows and bars
     int PopupCount() const { return _popup == 1 ? static_cast<int>(_plantList.size()) : _popup == 2 ? 4 : 0; }
     void DrawPalette();
-    void IconBevel(int x, int y, bool pressed, int w = 24);
+    void IconBevel(int x, int y, bool pressed, int w = 24, int scale = 1);
     void DrawCursor();
     void DrawHazards();
     void DrawPlane();
@@ -313,6 +325,20 @@ private:
     bool _quitAfterSave = false;
     bool PaletteClick(int x, int y);
     void UseTool(int px, int py, bool first, int cellX = -1, int cellY = -1); // a cell given: used instead of (px, py)'s
+    // The alternate build modes capture a supported line tool, preview the planned cells while the mouse is held,
+    // and build that shape when it is released.
+    bool ShapeDragTool() const; // the active tool supports a non-Freeform build mode
+    void BeginShapeDrag(int px, int py);
+    void UpdateShapePreview(int cx, int cy, bool force = false);
+    void CancelShapeDrag();
+    void FinishShapeDrag();
+    void DrawShapePreview();
+    BuildMode _buildMode = BuildMode::Freeform;
+    bool _shapeDrag = false, _shapeSuppressed = false;
+    bool _shapeBuildable = false; // every tile of the previewed shape can be built and paid for now
+    std::string _shapeRefusal; // the tool's reason when the full shape cannot be built (may be empty)
+    int _shapeStartX = 0, _shapeStartY = 0, _shapeEndX = 0, _shapeEndY = 0;
+    std::vector<std::pair<int, int>> _shapePath; // Straight's route, or Fill / Outline's row-major cells
     // Planting on a touch screen (user 2026-11-11: "add placement confirmation for crops"): a tap with the PLANT tool
     // only marks the place (the new field's 8 x 8 cells, or the field tapped, outlined; red where it cannot go); a
     // panel over the farm's bottom asks PLANT / CANCEL. A tap elsewhere moves the mark. The mouse plants at once.
@@ -323,6 +349,22 @@ private:
     int _plantDragDX = 0, _plantDragDY = 0;
     bool _buildActive = false;         // a line tool's arrows (BuildPanel) going on from (_buildX, _buildY)
     int _buildX = 0, _buildY = 0;
+    bool PhonePathMode() const;        // a non-Freeform build mode using the touch arrow panel
+    bool PhonePathStartAllowed(int x, int y) const;
+    void MovePhoneHighlight(int x, int y, bool settleStart);
+    void BeginPhonePath(int px, int py);
+    void PhoneShapeTap(int px, int py); // tap start, adjust with arrows, tap endpoint to build
+    void CommitPhonePath();
+    bool _phoneShapeReleaseCommit = false; // second phone-path press: build when that press is released
+    bool _phonePathPanning = false;        // a map pan/pinch owns the current touch
+    bool _phonePathStartSet = false;       // the start anchor is on a usable tile (not still sitting on an obstacle)
+    int _phonePathAnchorX = -1, _phonePathAnchorY = -1; // last endpoint deliberately chosen by a press, arrow, or Undo
+    struct PhoneBuiltPath
+    {
+        std::vector<std::pair<int, int>> cells;
+        int startX = 0, startY = 0, endX = 0, endY = 0;
+    };
+    std::vector<PhoneBuiltPath> _buildPaths; // confirmed phone shape paths since the tap, for path-level UNDO
     int _panelHeld = -1;               // the held arrow (2..5) of the plant or build panel
     uint32_t _panelNext = 0;
     bool LineTool() const;
@@ -345,6 +387,7 @@ private:
     void ArrowStep(int dir);
     void PanelRepeat();
     void DrawPlantConfirm();
+    bool MapControlAt(int x, int y) const; // an active button/panel over the map takes the pointer instead of a tile
     bool PlantConfirmClick(int x, int y); // interface units
     Tool _tool = Tool::Examine;
     Uint32 _autoNext = 0;  // the next AutoScroll step
@@ -371,6 +414,7 @@ private:
     bool _paletteVisible = true;
     bool _messagesOn = true;
     bool _toolNames = false;
+    bool _buildModeMenuOpen = false;
     std::vector<GameEvent> _events;
     std::string _shownDate; // the toolbar's date, held while event boxes are up
     int64_t _shownCash = 0; // the toolbar's funds, held behind the lost auction's boxes

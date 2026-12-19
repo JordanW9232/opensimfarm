@@ -2696,6 +2696,8 @@ int main(int argc, char** argv)
         failed |= MapWindowUiSelfTest();
         return failed;
     }
+    if (argc > 1 && std::strcmp(argv[1], "--buildmodetest") == 0)
+        return BuildModeSelfTest(); // Freeform / Straight build modes and the minimum-turn path planner (no game folder needed)
     if (argc > 1 && std::strcmp(argv[1], "--graphicstest") == 0)
     {
         // Modern Render in memory: the tile smoothing on the player's tiles and the glide tracking, nothing written
@@ -4306,6 +4308,7 @@ int main(int argc, char** argv)
                         // with a building tool, a press held still moves the tool (GameUi::ToolDragWanted)
                         if (!touch.Active())
                             touch.holdDragMs = ui.ToolDragWanted() ? 250 : 0;
+                        ui.PhoneMapGesture(true); // pending path must not flash toward a finger that may pan instead
                         touch.Down(e.tfinger.fingerId, fx, fy, t);
                     }
                     else if (e.type == SDL_FINGERMOTION)
@@ -4326,7 +4329,10 @@ int main(int argc, char** argv)
                     convertMouse(c);
                     touchMap = ui.TouchOnMap(c.button.x, c.button.y);
                     if (touchMap)
+                    {
                         touch.Cancel();
+                        ui.PhoneMapGesture(true); // also covers the synthetic first-finger press before FINGERDOWN arrives
+                    }
                 }
                 if (touchMap)
                     continue;
@@ -4373,8 +4379,12 @@ int main(int argc, char** argv)
             const float off = static_cast<float>(MouseOffset());
             switch (a.kind)
             {
-            case TouchAction::Pan: view.PanBy(a.dx * k, a.dy * k); break;
+            case TouchAction::Pan:
+                ui.PhoneMapGesture(true); // moving the map wins over any pending phone build-path endpoint drag
+                view.PanBy(a.dx * k, a.dy * k);
+                break;
             case TouchAction::Zoom:
+                ui.PhoneMapGesture(true);
                 if (touch.smooth)
                     view.ZoomBy(a.factor, static_cast<int>((a.x - off) * k), static_cast<int>(a.y * k));
                 else
@@ -4383,6 +4393,7 @@ int main(int argc, char** argv)
             case TouchAction::Tap: pushClick(SDL_BUTTON_LEFT, a.x, a.y); break;
             case TouchAction::LongPress: pushClick(SDL_BUTTON_RIGHT, a.x, a.y); break;
             case TouchAction::DragStart:
+                ui.PhoneMapGesture(false); // held past the drag threshold: endpoint motion is allowed now
                 pushMouse(SDL_MOUSEMOTION, a.x, a.y);
                 pushMouse(SDL_MOUSEBUTTONDOWN, a.x, a.y);
                 break;
@@ -4390,6 +4401,8 @@ int main(int argc, char** argv)
             case TouchAction::DragEnd: pushMouse(SDL_MOUSEBUTTONUP, a.x, a.y); break;
             }
         }
+        if (!touch.Active())
+            ui.PhoneMapGesture(false); // the map gesture ended; a later press may build again
         const Uint64 now = SDL_GetPerformanceCounter();
         double dt = static_cast<double>(now - last) / static_cast<double>(SDL_GetPerformanceFrequency());
         last = now;

@@ -711,6 +711,13 @@ bool GameUi::PhoneEvent(const SDL_Event& e, bool& used)
     else
         MouseState(&x, &y);
     const PhoneLayer L = PhoneLayerNow();
+    if (_buildModeMenuOpen && down && e.button.button == SDL_BUTTON_LEFT)
+    {
+        const bool onPicker = L.kind == 0 && BuildModeAvailable(_tool) && BuildModePickerCell().Contains(x, y);
+        const bool onMenu = L.kind == 0 && BuildModeMenuBox().Contains(x, y);
+        if (!onPicker && !onMenu)
+            _buildModeMenuOpen = false; // outside the mode menu: dismiss it and let the same touch continue
+    }
     if (L.kind)
     {
         used = true;
