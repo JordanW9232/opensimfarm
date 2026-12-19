@@ -4,6 +4,7 @@
 // The windows draw their original background picture and put live values into the boxes of that picture.
 // Box positions were measured on the pictures; every label is part of the picture itself.
 #include "ui/Windows.h"
+#include "ui/GameUi.h"
 #include "ui/ModernFont.h"
 #include "core/Lang.h"
 #include "audio/Sound.h"
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include "core/Paths.h"
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace osf {
@@ -506,6 +508,21 @@ public:
     MapWindow() : Window(kWinMap, N_("MAP"), "mapwndo.bmp", 288, 240) {}
     Rect CloseButton() const override { return { 225, 203, 46, 22 }; }
 
+    // The outer edge of the view rectangle drawn over the overview, in content coordinates.
+    Rect ViewportRect(const UiContext& ctx) const
+    {
+        if (!ctx.view || !ctx.state)
+            return {};
+        const int D = 2 * ctx.state->world.size;
+        auto sc = [&](int v) { return v * 192 / D; };
+        float vx, vy, vw, vh;
+        ctx.view->VisibleCells(vx, vy, vw, vh);
+        const int x1 = sc(2 * static_cast<int>(vx)), y1 = sc(2 * static_cast<int>(vy));
+        const int x2 = sc(2 * static_cast<int>(vx) + 2 * static_cast<int>(vw)) - 1;
+        const int y2 = sc(2 * static_cast<int>(vy) + 2 * static_cast<int>(vh)) - 1;
+        return { 72 + x1, y1, x2 - x1 + 1, y2 - y1 + 1 };
+    }
+
     void DrawContent(Gfx& g, UiContext& ctx) override
     {
         GameState& s = *ctx.state;
@@ -709,6 +726,7 @@ public:
 
     void Click(int x, int y, UiContext& ctx) override
     {
+        _viewDrag = _viewDragActive = _viewClickOnRelease = false;
         for (int m = 0; m < 8; ++m)
             if (Button(m).Contains(x, y))
             {
@@ -744,10 +762,56 @@ public:
                 _plotR = my / 16;
             }
             else if (ctx.view)
-                // the clicked cell becomes the view's top-left. Measured on the original: the view then sits 2 pixels
-                // above that row's top edge
-                ctx.view->SetCamera(mx / 2 * 16, my / 2 * 16 - 2);
+            {
+                // A press on the view rectangle grabs it where it is, so it can be dragged; if it is only clicked it
+                // still jumps on release. A press elsewhere jumps at once so that the clicked cell becomes its
+                // top-left. Measured on the original: the view then sits 2 pixels above that row's top edge. Either
+                // press can go on as a drag.
+                const bool onViewport = ViewportRect(ctx).Contains(x, y);
+                if (!onViewport)
+                    ctx.view->SetCamera(mx / 2 * 16, my / 2 * 16 - 2);
+                float vx, vy, vw, vh;
+                ctx.view->VisibleCells(vx, vy, vw, vh);
+                _viewDrag = true;
+                _viewDragActive = !onViewport;
+                _viewClickOnRelease = onViewport;
+                _dragX = x;
+                _dragY = y;
+                _dragCamX = vx * 16.0f;
+                _dragCamY = vy * 16.0f;
+            }
         }
+    }
+    bool Drag(int x, int y, UiContext& ctx) override
+    {
+        if (!_viewDrag || !ctx.view || !ctx.state)
+            return false;
+        if (!_viewDragActive)
+        {
+            if (x == _dragX && y == _dragY)
+                return true; // the press on the rectangle has not moved yet
+            _viewDragActive = true;
+        }
+        // The overview box is 192 pixels wide and a cell is 16 world pixels, so one pixel of pointer movement is
+        // world.size / 12 world pixels. Move with the pointer, keeping the grab offset from the initial press.
+        const float worldPerPixel = static_cast<float>(ctx.state->world.size) / 12.0f;
+        ctx.view->SetCamera(static_cast<int>(std::lround(_dragCamX + (x - _dragX) * worldPerPixel)),
+                            static_cast<int>(std::lround(_dragCamY + (y - _dragY) * worldPerPixel)));
+        return true;
+    }
+    bool Release(int, int, UiContext& ctx) override
+    {
+        if (!_viewDrag)
+            return false;
+        if (_viewClickOnRelease && !_viewDragActive && ctx.view && ctx.state)
+        {
+            // It was a click on the rectangle, not a drag: jump to the clicked cell as any other click does.
+            const int D = 2 * ctx.state->world.size, mx = (_dragX - 72) * D / 192, my = _dragY * D / 192;
+            ctx.view->SetCamera(mx / 2 * 16, my / 2 * 16 - 2);
+        }
+        _viewDrag = false;
+        _viewDragActive = _viewClickOnRelease = false;
+        return true;
     }
 
 private:
@@ -771,6 +835,11 @@ private:
     static inline int _mode = kOverhead;
     static inline int _plotC = -1, _plotR = -1;
     bool _toggled[8] = {};        // a mode button once pressed
+    bool _viewDrag = false;       // the view rectangle is being dragged
+    bool _viewDragActive = false; // the press on the view rectangle has moved (or jumped from outside it)
+    bool _viewClickOnRelease = false; // a press on the view rectangle that is still a click until moved
+    int _dragX = 0, _dragY = 0;   // where the pointer went down
+    float _dragCamX = 0.0f, _dragCamY = 0.0f; // the view's top-left when the drag began
     std::vector<uint8_t> _mapc;   // far_mapc.mbm
 };
 
@@ -2591,6 +2660,213 @@ std::unique_ptr<Window> MakeWindow(int kind)
     case kWinAdvanced: return std::make_unique<AdvancedWindow>();
     default: return nullptr;
     }
+}
+
+int MapWindowSelfTest()
+{
+    int failures = 0;
+    auto check = [&](bool ok, const char* what) {
+        std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            ++failures;
+    };
+    auto same = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+
+    GameState state;
+    MapView view;
+    view.SetWorld(&state.world);
+    UiContext ctx;
+    ctx.state = &state;
+    ctx.view = &view;
+    std::unique_ptr<Window> base = MakeWindow(kWinMap);
+    MapWindow* map = static_cast<MapWindow*>(base.get());
+    auto at = [&] {
+        float x, y, w, h;
+        view.VisibleCells(x, y, w, h);
+        return std::pair<float, float>{ x * 16.0f, y * 16.0f };
+    };
+
+    std::printf("-- the MAP window's overview viewport\n");
+    view.SetCamera(0, 0);
+    const Rect frame = map->ViewportRect(ctx);
+    check(frame.x == 72 && frame.y == 0 && frame.w == 80 && frame.h == 44, "the 96 x 96 map draws the view rectangle at its visible cells");
+    map->Click(80, 10, ctx);
+    check(same(at().first, 0.0f) && same(at().second, 0.0f), "pressing inside the view rectangle does not jump the view");
+    check(map->Release(80, 10, ctx), "releasing without moving ends the press");
+    check(same(at().first, 64.0f) && same(at().second, 78.0f), "clicking inside the view rectangle still jumps on release");
+    view.SetCamera(0, 0);
+    map->Click(80, 10, ctx);
+    check(map->Drag(90, 20, ctx), "the view rectangle accepts a drag");
+    check(same(at().first, 80.0f) && same(at().second, 80.0f), "dragging moves the view by the pointer's displacement");
+    check(map->Release(90, 20, ctx) && !map->Drag(100, 20, ctx), "releasing ends the drag");
+    check(same(at().first, 80.0f) && same(at().second, 80.0f), "the view stays at the last dragged position");
+
+    view.SetCamera(0, 0);
+    map->Click(80, 10, ctx);
+    map->Drag(50, 10, ctx);
+    check(same(at().first, 0.0f) && same(at().second, 0.0f), "dragging past the map edge stops at the edge");
+    map->Drag(90, 10, ctx);
+    check(same(at().first, 80.0f), "returning the pointer restores the grab anchor without drift");
+    map->Release(90, 10, ctx);
+
+    view.SetCamera(0, 0);
+    map->Click(140, 70, ctx);
+    check(same(at().first, 544.0f) && same(at().second, 558.0f), "clicking outside the rectangle still jumps the view to the clicked cell");
+    map->Drag(150, 80, ctx);
+    check(same(at().first, 624.0f) && same(at().second, 638.0f), "a jump click can continue directly into a drag");
+    map->Release(150, 80, ctx);
+
+    state.ResizeMap(kLargeMapSize);
+    view.SetWorld(&state.world);
+    view.SetCamera(0, 0);
+    map->Click(80, 10, ctx);
+    map->Drag(90, 20, ctx);
+    check(same(at().first, 120.0f) && same(at().second, 120.0f), "dragging scales with a larger world's overview");
+    map->Release(90, 20, ctx);
+
+    state.ResizeMap(kOriginalMapSize);
+    view.SetWorld(&state.world);
+    view.SetCamera(0, 0);
+    map->Click(20, 10, ctx); // first button: Property mode
+    check(map->ViewportRect(ctx).x == 72 && !map->Drag(90, 20, ctx) && same(at().first, 0.0f), "dragging does not pan while choosing a property plot");
+    map->Release(90, 20, ctx);
+    map->Click(20, 10, ctx); // back to Overhead
+    return failures ? 1 : 0;
+}
+
+int MapWindowUiSelfTest()
+{
+    int failures = 0;
+    auto check = [&](bool ok, const char* what) {
+        std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            ++failures;
+    };
+    auto same = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    auto send = [](GameUi& ui, Uint32 type, int x, int y) {
+        SDL_Event e{};
+        e.type = type;
+        if (type == SDL_MOUSEMOTION)
+        {
+            e.motion.x = x;
+            e.motion.y = y;
+        }
+        else
+        {
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+            e.button.clicks = 1;
+            e.button.x = x;
+            e.button.y = y;
+        }
+        return ui.HandleEvent(e);
+    };
+    auto camera = [](MapView& view) {
+        float x, y, w, h;
+        view.VisibleCells(x, y, w, h);
+        return std::pair<float, float>{ x * 16.0f, y * 16.0f };
+    };
+
+    GameState state;
+    MapView view;
+    view.SetWorld(&state.world);
+    Gfx gfx;
+    {
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&state, nullptr, &view);
+
+        std::printf("-- the MAP window through GameUi's event dispatch\n");
+        send(ui, SDL_MOUSEBUTTONDOWN, 112, 24);
+        send(ui, SDL_MOUSEBUTTONUP, 112, 24);
+        check(ui.IsOpen(kWinMap), "the toolbar's MAP button opens the window through HandleEvent");
+
+        // the MAP window opens at x 80, y 64; its content starts 16 below the title bar
+        const int wx = 80, wy = 64 + Window::kTitleH;
+        auto at = [&](int cx, int cy) { return std::pair<int, int>{ wx + cx, wy + cy }; };
+        auto move = [&](Uint32 type, int cx, int cy) {
+            const auto [x, y] = at(cx, cy);
+            send(ui, type, x, y);
+        };
+
+        view.SetCamera(0, 0);
+        move(SDL_MOUSEBUTTONDOWN, 80, 10);
+        check(same(camera(view).first, 0.0f) && same(camera(view).second, 0.0f),
+              "pressing inside the view rectangle does not jump before the button is let go");
+        move(SDL_MOUSEBUTTONUP, 80, 10);
+        check(same(camera(view).first, 64.0f) && same(camera(view).second, 78.0f),
+              "releasing a click inside the view rectangle jumps through HandleEvent");
+
+        view.SetCamera(0, 0);
+        move(SDL_MOUSEBUTTONDOWN, 80, 10);
+        move(SDL_MOUSEMOTION, 90, 20);
+        check(same(camera(view).first, 80.0f) && same(camera(view).second, 80.0f),
+              "mouse motion over the MAP window drags the view rectangle");
+        move(SDL_MOUSEBUTTONUP, 90, 20);
+        move(SDL_MOUSEMOTION, 100, 20);
+        check(same(camera(view).first, 80.0f) && same(camera(view).second, 80.0f),
+              "letting go ends the drag, so later motion without a button does not pan");
+
+        view.SetCamera(0, 0);
+        move(SDL_MOUSEBUTTONDOWN, 140, 70);
+        check(same(camera(view).first, 544.0f) && same(camera(view).second, 558.0f),
+              "pressing outside the view rectangle still jumps immediately through HandleEvent");
+        move(SDL_MOUSEMOTION, 150, 80);
+        check(same(camera(view).first, 624.0f) && same(camera(view).second, 638.0f),
+              "a click outside the view rectangle continues into a drag through HandleEvent");
+        move(SDL_MOUSEBUTTONUP, 150, 80);
+
+        view.SetCamera(0, 0);
+        move(SDL_MOUSEBUTTONDOWN, 80, 10);
+        send(ui, SDL_MOUSEMOTION, 500, wy + 10); // outside the MAP window
+        const std::pair<float, float> clamped = camera(view);
+        send(ui, SDL_MOUSEBUTTONUP, 500, wy + 10);
+        send(ui, SDL_MOUSEMOTION, wx + 90, wy + 20);
+        check(same(camera(view).first, clamped.first) && same(camera(view).second, clamped.second),
+              "a drag released outside the MAP window stops and leaves the view where it was");
+
+        // drag the title bar to move the window, then check the new ContentY is used
+        send(ui, SDL_MOUSEBUTTONDOWN, 100, 70);
+        send(ui, SDL_MOUSEMOTION, 170, 120);
+        send(ui, SDL_MOUSEBUTTONUP, 170, 120);
+        view.SetCamera(0, 0);
+        // the window moved to x 150, y 114, so content is at (150, 130)
+        send(ui, SDL_MOUSEBUTTONDOWN, 150 + 80, 130 + 10);
+        send(ui, SDL_MOUSEBUTTONUP, 150 + 80, 130 + 10);
+        check(same(camera(view).first, 64.0f) && same(camera(view).second, 78.0f),
+              "event coordinates follow the MAP window after its title bar moves it");
+        view.SetCamera(0, 0);
+        send(ui, SDL_MOUSEBUTTONDOWN, 150 + 80, 130 + 10);
+        send(ui, SDL_MOUSEMOTION, 150 + 90, 130 + 20);
+        check(same(camera(view).first, 80.0f) && same(camera(view).second, 80.0f),
+              "dragging still pans the view after the MAP window was moved");
+        send(ui, SDL_MOUSEBUTTONUP, 150 + 90, 130 + 20);
+    }
+
+    gfx.SetScale(2);
+    {
+        GameState scaledState;
+        MapView scaledView;
+        scaledView.SetWorld(&scaledState.world);
+        GameUi ui(gfx);
+        ui.SetScreenSize(1280, 960);
+        ui.SetContext(&scaledState, nullptr, &scaledView);
+        std::printf("-- the MAP window through GameUi at interface scale 2\n");
+        send(ui, SDL_MOUSEBUTTONDOWN, 224, 48);
+        send(ui, SDL_MOUSEBUTTONUP, 224, 48);
+        check(ui.IsOpen(kWinMap), "the toolbar opens the window at interface scale 2");
+        scaledView.SetCamera(0, 0);
+        send(ui, SDL_MOUSEBUTTONDOWN, 320, 180);
+        send(ui, SDL_MOUSEMOTION, 340, 200);
+        check(same(camera(scaledView).first, 80.0f) && same(camera(scaledView).second, 80.0f),
+              "drags convert window pixels to interface units at scale 2");
+        send(ui, SDL_MOUSEBUTTONUP, 340, 200);
+        send(ui, SDL_MOUSEMOTION, 360, 200);
+        check(same(camera(scaledView).first, 80.0f) && same(camera(scaledView).second, 80.0f),
+              "releasing at scale 2 also ends the drag");
+    }
+    gfx.SetScale(1);
+    return failures ? 1 : 0;
 }
 
 } // namespace osf
