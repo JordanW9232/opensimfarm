@@ -55,6 +55,8 @@ public:
     // content-local coordinates
     virtual void DrawContent(Gfx& g, UiContext& ctx) = 0;
     virtual void Click(int /*x*/, int /*y*/, UiContext& /*ctx*/) {}
+    virtual bool Drag(int /*x*/, int /*y*/, UiContext& /*ctx*/) { return false; } // pointer moved with the button held
+    virtual bool Release(int /*x*/, int /*y*/, UiContext& /*ctx*/) { return false; } // the button let go; true if it ended a drag
     virtual bool KeyDown(SDL_Keycode /*k*/, UiContext& /*ctx*/) { return false; }
     virtual bool Wheel(int /*dy*/) { return false; } // the mouse wheel over the window (dy > 0 = up)
     virtual Rect CloseButton() const { return {}; }
