@@ -71,6 +71,23 @@ add_custom_command(OUTPUT ${OSF_FONT_CPP}
     COMMAND ${CMAKE_COMMAND} -DOUT=${OSF_FONT_CPP} "-DFILES=${OSF_FONT_FILES}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedFont.cmake
     DEPENDS ${OSF_FONT_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedFont.cmake VERBATIM)
 
+# the build-mode icons (images/build-modes/*.png), embedded as fixed ARGB pixels.
+# The order is the BuildMode enum order; it is also the order of the four PNGs below.
+set(OSF_BUILDMODE_ICON_FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/freeform.png
+    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/straight.png
+    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/fill.png
+    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/outline.png)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+execute_process(COMMAND "${Python3_EXECUTABLE}" -c "from PIL import Image" RESULT_VARIABLE OSF_PILLOW_STATUS OUTPUT_QUIET ERROR_QUIET)
+if(NOT OSF_PILLOW_STATUS EQUAL 0)
+    message(FATAL_ERROR "Pillow is required to embed build-mode icons into ${Python3_EXECUTABLE} (e.g. python3 -m pip install Pillow)")
+endif()
+set(OSF_BUILDMODE_ICONS_CPP ${CMAKE_CURRENT_BINARY_DIR}/buildmode_icons_builtin.cpp)
+add_custom_command(OUTPUT ${OSF_BUILDMODE_ICONS_CPP}
+    COMMAND ${CMAKE_COMMAND} "-DOUT=${OSF_BUILDMODE_ICONS_CPP}" "-DFILES=${OSF_BUILDMODE_ICON_FILES}" "-DPYTHON=${Python3_EXECUTABLE}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedBuildModeIcons.cmake
+    DEPENDS ${OSF_BUILDMODE_ICON_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedBuildModeIcons.cmake ${CMAKE_CURRENT_SOURCE_DIR}/tools/png_to_rgb.py VERBATIM)
+
 add_executable(opensimfarm
     src/main.cpp
     src/core/Paths.cpp
@@ -104,6 +121,7 @@ add_executable(opensimfarm
     src/game/Simulation.cpp
     src/game/WorldGen.cpp
     src/ui/GameUi.cpp
+    ${OSF_BUILDMODE_ICONS_CPP}
     src/ui/Gfx.cpp
     src/ui/PictureText.cpp
     src/ui/LangTest.cpp

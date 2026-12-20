@@ -2,6 +2,7 @@
 // Licensed under the GNU General Public License version 3 (see LICENSE.txt).
 #include "ui/GameUi.h"
 #include "ui/PixelArt.h"
+#include "ui/BuildModeIcons.h"
 #include "game/Machines.h"
 
 #include "assets/Graphics.h"
@@ -1036,56 +1037,15 @@ int GameUi::BuildModeMenuModeAt(int x, int y) const
     return kBuildModeMenuOrder[slot];
 }
 
-// Simple engine-drawn placeholders for the four build modes. They live on the same 24 x 24 light-grey icon face as
-// the palette tools and get the same bevel; drawing keeps them sharp in every render mode without new art files.
+// The four mode icons are PNG pixel art (engine/images/build-modes/*.png). The build embeds them as fixed RGB pixels
+// in buildmode_icons_builtin.cpp, and this draws them through Gfx's pixel texture path. Fixed colours keep them out of
+// weather palettes.
 static void DrawBuildModeIcon(Gfx& g, int mode, int x, int y, int s = 1)
 {
-    auto fill = [&](int px, int py, int w, int h, int colour) { g.Fill(x + px * s, y + py * s, w * s, h * s, colour); };
-    g.Fill(x, y, 24 * s, 24 * s, kLightGrey);
-    g.Frame(x, y, 24 * s, 24 * s, kBlack);
-    auto stroke = [&](const int (*points)[2], int count, int radius, int colour) {
-        for (int i = 0; i + 1 < count; ++i)
-            for (int dy = -radius * s; dy <= radius * s; ++dy)
-                for (int dx = -radius * s; dx <= radius * s; ++dx)
-                    if (std::abs(dx) + std::abs(dy) <= radius * s)
-                        g.Line(x + points[i][0] * s + dx, y + points[i][1] * s + dy,
-                               x + points[i + 1][0] * s + dx, y + points[i + 1][1] * s + dy, colour);
-    };
-    switch (static_cast<BuildMode>(mode))
-    {
-    case BuildMode::Freeform:
-    {
-        // a hand-drawn wave
-        static const int wave[][2] = { { 5, 14 }, { 6, 16 }, { 7, 17 }, { 8, 18 }, { 10, 17 }, { 11, 16 }, { 12, 14 },
-                                       { 13, 12 }, { 14, 11 }, { 16, 10 }, { 17, 11 }, { 18, 12 }, { 19, 14 } };
-        stroke(wave, 13, 2, kBlack);
-        stroke(wave, 13, 1, kBlue);
-        break;
-    }
-    case BuildMode::Straight:
-    {
-        // a straight diagonal between two endpoint handles
-        static const int diagonal[][2] = { { 5, 18 }, { 18, 5 } };
-        stroke(diagonal, 2, 2, kBlack);
-        stroke(diagonal, 2, 1, kYellow);
-        fill(4, 17, 4, 4, kBlack);
-        fill(5, 18, 2, 2, kWhite);
-        fill(17, 4, 4, 4, kBlack);
-        fill(18, 5, 2, 2, kWhite);
-        break;
-    }
-    case BuildMode::Fill:
-        // a solid rectangle
-        fill(4, 5, 16, 14, kBlack);
-        fill(5, 6, 14, 12, kYellow);
-        break;
-    case BuildMode::Outline:
-        // the same rectangle, hollow
-        fill(4, 5, 16, 14, kBlack);
-        fill(5, 6, 14, 12, kYellow);
-        fill(7, 8, 10, 8, kLightGrey);
-        break;
-    }
+    std::vector<uint32_t> argb(kBuildModeIcons[mode],
+                               kBuildModeIcons[mode] + kBuildModeIconWidth * kBuildModeIconHeight);
+    g.DrawPixels(argb, kBuildModeIconWidth, kBuildModeIconHeight, x, y, kBuildModeIconWidth * s,
+                 kBuildModeIconHeight * s);
 }
 
 void GameUi::DrawBuildModePicker()
