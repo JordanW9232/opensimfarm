@@ -690,8 +690,7 @@ bool BuildModeAvailable(Tool tool)
 {
     switch (tool)
     {
-    case Tool::PavedRoad: case Tool::DirtRoad: case Tool::Fence: case Tool::Ditch:
-    case Tool::Hay: case Tool::Trough: case Tool::Trees:
+    case Tool::PavedRoad: case Tool::DirtRoad: case Tool::Fence: case Tool::Ditch: case Tool::Trees:
         return true;
     default:
         return false;
@@ -713,10 +712,6 @@ bool BuildShapeTileSkipped(const GameState& s, Tool tool, int x, int y)
         return kFence.Has(id);
     case Tool::Ditch:
         return kDitchEmpty.Has(id) || kDitchFull.Has(id) || kBridge.Has(id);
-    case Tool::Hay:
-        return c.HasObject() && (c.overlay & 0x7FF) >= kHayTile && (c.overlay & 0x7FF) <= kHayTile + 4;
-    case Tool::Trough:
-        return kTrough.Has(id);
     case Tool::Trees:
         return kTrees.Has(id);
     default:
@@ -738,9 +733,6 @@ int BuildCellCost(const GameState& s, Simulation& sim, Tool tool, int x, int y, 
     const bool owned = s.PlotOwner(x / 8, y / 8) == 1;
     if (tool == Tool::Fence && !owned)
         return -1;
-    if ((tool == Tool::Hay || tool == Tool::Trough) && kGround.Has(id) && !owned)
-        return -1;
-
     bool fits = false;
     switch (tool)
     {
@@ -752,8 +744,7 @@ int BuildCellCost(const GameState& s, Simulation& sim, Tool tool, int x, int y, 
         fits = kGround.Has(id);
         break;
     default:
-        fits = Buildable(id); // Feed and Trough: ground or either kind of road
-        break;
+        return -1;
     }
     if (fits)
         return GetToolInfo(tool).cost;
@@ -983,13 +974,13 @@ int BuildModeSelfTest()
     };
 
     std::printf("-- build modes: available tools\n");
-    const Tool supported[] = { Tool::PavedRoad, Tool::DirtRoad, Tool::Fence, Tool::Ditch, Tool::Hay, Tool::Trough, Tool::Trees };
+    const Tool supported[] = { Tool::PavedRoad, Tool::DirtRoad, Tool::Fence, Tool::Ditch, Tool::Trees };
     bool all = true;
     for (Tool tool : supported) all = all && BuildModeAvailable(tool);
-    check(all, "Straight, Fill and Outline are available for the seven road, fence, ditch, feed, trough and tree tools");
+    check(all, "Straight, Fill and Outline are available for roads, fences, ditches and trees");
     bool others = true;
-    for (Tool tool : { Tool::None, Tool::Move, Tool::Examine, Tool::Gate, Tool::Valve, Tool::Plant, Tool::Spray, Tool::Place,
-                       Tool::Bulldoze })
+    for (Tool tool : { Tool::None, Tool::Move, Tool::Examine, Tool::Gate, Tool::Valve, Tool::Hay, Tool::Trough, Tool::Plant,
+                       Tool::Spray, Tool::Place, Tool::Bulldoze })
         others = others && !BuildModeAvailable(tool);
     check(others, "tools without alternate build modes are left in Freeform");
 
@@ -1161,7 +1152,7 @@ int BuildModeSelfTest()
         }
         row += 4;
     }
-    check(allPlaced, "a Straight drag builds every supported tool, including feed and trough");
+    check(allPlaced, "a Straight drag builds every supported tool");
 
     std::printf("-- build modes: Fill rectangles\n");
     GameState fill;

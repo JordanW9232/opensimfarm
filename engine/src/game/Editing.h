@@ -24,14 +24,14 @@ enum class BuildMode
 {
     Freeform, Straight, Fill, Outline,
 };
-bool BuildModeAvailable(Tool tool); // Paved Road, Dirt Road, Fence, Ditch, Feed, Trough, Trees
+bool BuildModeAvailable(Tool tool); // Paved Road, Dirt Road, Fence, Ditch, Trees
 
 // The cells a tool may be placed on in the current state, and their total cost (including a bridge or AutoDoze).
 // -1 means the tool cannot be placed there. The planner uses these as walls; it does not spend or change the state.
 int BuildCellCost(const GameState& s, Simulation& sim, Tool tool, int x, int y, int param = 0);
 // Alternate modes pass through a tile already holding what the selected tool builds: an existing paved or dirt
-// road piece (or a road bridge) for either road tool, fence, ditch pieces (or a ditch's bridge), tree, feed pile,
-// or trough. Such a tile is skipped: it is not placed again, changed, or charged for.
+// road piece (or a road bridge) for either road tool, fence, ditch pieces (or a ditch's bridge), or tree.
+// Such a tile is skipped: it is not placed again, changed, or charged for.
 bool BuildShapeTileSkipped(const GameState& s, Tool tool, int x, int y);
 
 // A route from the pressed cell to the released cell, both ends included. It prefers the shortest path; among
