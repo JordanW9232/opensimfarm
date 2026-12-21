@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <deque>
 #include <cmath>
@@ -359,6 +360,8 @@ private:
     int _rightX = 0, _rightY = 0;
     int _moveKind = 0, _moveIndex = 0, _moveFromX = 0, _moveFromY = 0;   // Move tool: the picked object               // 1 = crop list (PLANT), 2 = spray list
     bool _painting = false;
+    // Bulldozer drags prompt once per distinct field / occupied structure; reset at drag start and after an answer.
+    std::set<int> _dragPromptedFields, _dragPromptedStructures;
     // Examine: the card shown while the button is held
     int ExamineQuadrant(int x, int y) const;
     void OpenFieldSchedule(int field);

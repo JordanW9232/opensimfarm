@@ -1315,21 +1315,47 @@ void GameUi::UseTool(int px, int py, bool first, int cellX, int cellY)
     }
     // walk cell by cell from the previous cell so fast drags leave no gaps
     int x = first ? cx : _lastCellX, y = first ? cy : _lastCellY;
+    // A fast drag can jump across several cells in one event, and UseTool visits each intermediate cell.
+    // Since a field or structure spans many cells, track already-prompted targets to avoid repeated confirmation.
+    if (_tool == Tool::Bulldoze && first)
+    {
+        _dragPromptedFields.clear();
+        _dragPromptedStructures.clear();
+    }
     std::string message, sound;
     while (true)
     {
         if (first || x != _lastCellX || y != _lastCellY)
         {
-            // (a touch screen's build keeps the cells it changed, for its UNDO)
-            const MapCell before = _ctx.state->world.At(x, y);
-            const EditResult r = ApplyTool(*_ctx.state, *_ctx.sim, _tool, x, y, _toolParam);
-            const MapCell& after = _ctx.state->world.At(x, y);
-            if (TouchUi() && LineTool() && (before.base != after.base || before.overlay != after.overlay))
-                _buildTrail.push_back({ x, y });
-            if (!r.message.empty())
-                message = r.message;
-            if (!r.sound.empty())
-                sound = r.sound;
+            int field = 0, structure = 0;
+            bool repeatTarget = false;
+            if (_tool == Tool::Bulldoze)
+            {
+                field = _ctx.sim->FieldIndexAt(x, y);
+                repeatTarget = field && _dragPromptedFields.count(field);
+                if (!repeatTarget)
+                {
+                    structure = _ctx.sim->StructureAt(x, y);
+                    repeatTarget = structure && _dragPromptedStructures.count(structure);
+                }
+            }
+            if (!repeatTarget)
+            {
+                // (a touch screen's build keeps the cells it changed, for its UNDO)
+                const MapCell before = _ctx.state->world.At(x, y);
+                const EditResult r = ApplyTool(*_ctx.state, *_ctx.sim, _tool, x, y, _toolParam);
+                const MapCell& after = _ctx.state->world.At(x, y);
+                if (r.ok && field)
+                    _dragPromptedFields.insert(field);
+                if (r.ok && structure)
+                    _dragPromptedStructures.insert(structure);
+                if (TouchUi() && LineTool() && (before.base != after.base || before.overlay != after.overlay))
+                    _buildTrail.push_back({ x, y });
+                if (!r.message.empty())
+                    message = r.message;
+                if (!r.sound.empty())
+                    sound = r.sound;
+            }
         }
         if (x == cx && y == cy)
             break;
@@ -1471,6 +1497,13 @@ void GameUi::ShowEvent(const GameEvent& e)
     if (_messagesOn || e.always || kPictureVariant.count(e.id) || e.id == kTownVoteEvent || (e.id <= -63 && e.id >= -66)) // contest results come regardless
     {
         _events.push_back(e);
+        // A modal takes over the pointer. The mouse-up that opened it, or a later release while the box is up, may
+        // never reach the map handlers, so end every held map gesture here instead of leaving it active behind it.
+        _painting = false;
+        _plantDrag = false;
+        _panelHeld = -1; // a dialog takes the release event, so a held panel arrow must stop repeating
+        _drag = nullptr;
+        _rightDown = false;
         _openMenu = -1; // a box closes an open pull-down (it would stay drawn under the box, and the box takes the clicks)
         _hoverItem = -1;
     }
@@ -1539,7 +1572,14 @@ void GameUi::EventTimeout()
         if (!ev.faces.empty())
             UiAnswer(ev, ev.timeoutButton); // the quit box left alone leaves the program, as the original does
         else if (ev.question && _ctx.sim)
+        {
             _ctx.sim->Answer(ev.id, false);
+            if (ev.id == kBulldozeFieldEvent || ev.id == kBulldozeStructureEvent)
+            {
+                _dragPromptedFields.clear();
+                _dragPromptedStructures.clear(); // a declined (or timed-out) Bulldozer target may be tried again
+            }
+        }
     }
 }
 
@@ -2392,7 +2432,7 @@ void GameUi::ArrowStep(int dir)
 void GameUi::PanelRepeat()
 {
     // a held arrow: on after 0.4 s, then every 0.15 s
-    if (_panelHeld < 0)
+    if (_panelHeld < 0 || !_events.empty())
         return;
     const uint32_t now = SDL_GetTicks();
     if (static_cast<int32_t>(now - _panelNext) < 0)
@@ -2674,7 +2714,14 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
             _eventShown = 0;
             Click();
             if (ev.question && _ctx.sim)
+            {
                 _ctx.sim->Answer(ev.id, yes);
+                if (ev.id == kBulldozeFieldEvent || ev.id == kBulldozeStructureEvent)
+                {
+                    _dragPromptedFields.clear();
+                    _dragPromptedStructures.clear(); // an answer ends this prompt's per-drag deduplication
+                }
+            }
         }
         return e.type != SDL_QUIT && e.type != SDL_WINDOWEVENT;
     }
