@@ -2220,11 +2220,13 @@ void Simulation::Answer(int id, bool yes)
     {
         DeleteField(_pendingBulldoze);
         _pendingBulldoze = 0;
+        Sound("bulldoze.voc");
     }
     if (id == kBulldozeStructureEvent && _pendingBulldozeStructure > 0 && Spend(-1, 25))
     {
         RemoveStructure(_pendingBulldozeStructure, false); // no refund: everything inside is destroyed
         _pendingBulldozeStructure = 0;
+        Sound("bulldoze.voc");
     }
     // YES pays the bet / the entry fee now; the entry word holds the payout flag
     if (id == kRodeoEvent && _s.scalars["ev_kind"] == 1 && Spend(-1, 500, Tr("Rodeo entry")))
