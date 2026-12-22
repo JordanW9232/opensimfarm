@@ -697,13 +697,29 @@ void GameUi::DrawHistory()
     _historyTop = std::clamp(_historyTop, 0, std::max(0, n - kHistoryRows));
     if (n == 0)
         _g.Text(b.x + 6, b.y + 4, Tr("No messages yet."), kBlack);
-    const int chars = std::max(0, (b.w - 12 - 96) / 8);
+    const Rect bar = HistoryScrollbar();
+    const int chars = std::max(0, (bar.x - (b.x + 102) - 6) / 8);
     for (int r = 0; r < kHistoryRows && _historyTop + r < n; ++r)
     {
         const auto& e = _history[static_cast<size_t>(n - 1 - _historyTop - r)];
         _g.Text(b.x + 6, b.y + 4 + 10 * r, e.first, kGrey);
         _g.Text(b.x + 102, b.y + 4 + 10 * r, e.second.substr(0, static_cast<size_t>(chars)), kBlack);
     }
+    // the original raised scroll bar, as in SELL
+    DrawRaisedScrollbar(_g, bar, HistoryThumb());
+}
+
+void GameUi::MoveHistoryThumb(int y, int offset)
+{
+    const int maxTop = HistoryMaxTop();
+    if (maxTop <= 0)
+        return;
+    const Rect track = HistoryTrack(), t = HistoryThumb();
+    const int travel = track.h - t.h;
+    if (travel <= 0)
+        return;
+    const int at = std::clamp(y - offset, track.y, track.y + travel);
+    _historyTop = static_cast<int>(std::lround(static_cast<double>(at - track.y) * maxTop / travel));
 }
 
 // the status row's text: the flight, a recent message, the pause notice or the chosen tool's help
@@ -1941,7 +1957,9 @@ void GameUi::UpdateCursor()
     }
     int mx, my;
     MouseState(&mx, &my);
-    const bool overMap = _events.empty() && OverMap(mx / scale, my / scale) && !WindowAt(mx / scale, my / scale) && !(_popup && PopupBox().Contains(mx / scale, my / scale));
+    const bool overHistory = _historyOpen && HistoryBox().Contains(mx / scale, my / scale);
+    const bool overMap = _events.empty() && !overHistory && OverMap(mx / scale, my / scale) && !WindowAt(mx / scale, my / scale) &&
+                         !(_popup && PopupBox().Contains(mx / scale, my / scale));
     int want = -1;
     if (overMap)
         switch (_tool)
@@ -2864,16 +2882,36 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         if (!_phone && (_historyOpen || HistoryButton().Contains(x, y)))
         {
-            // the message list: the button opens / closes it; any other click closes it (a click inside is used up)
+            if (_historyOpen && HistoryScrollbar().Contains(x, y))
+            {
+                // the bar's arrows step one message; the track jumps there and its thumb can be dragged
+                if (HistoryUpArrow().Contains(x, y))
+                    _historyTop = std::max(0, _historyTop - 1);
+                else if (HistoryDownArrow().Contains(x, y))
+                    _historyTop = std::min(HistoryMaxTop(), _historyTop + 1);
+                else if (HistoryMaxTop() > 0)
+                {
+                    if (!HistoryThumb().Contains(x, y))
+                        MoveHistoryThumb(y, 0);
+                    _historyBarDragDY = y - HistoryThumb().y;
+                    _historyBarDrag = true;
+                }
+                return true;
+            }
+            if (_historyOpen && HistoryBox().Contains(x, y))
+                return true; // a click inside the message list keeps it open (the button or a click outside closes it)
+            // the message list: the button opens / closes it; a click outside it closes it
             const bool inside = HistoryButton().Contains(x, y) || HistoryBox().Contains(x, y);
             if (!_historyOpen)
             {
                 _historyOpen = true;
                 _historyTop = 0;
+                _historyBarDrag = false;
                 Click();
                 return true;
             }
             _historyOpen = false;
+            _historyBarDrag = false;
             if (inside)
                 return true;
         }
@@ -3062,6 +3100,11 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         if (e.button.button != SDL_BUTTON_LEFT)
             return false;
+        if (_historyBarDrag)
+        {
+            _historyBarDrag = false;
+            return true;
+        }
         if (!_windows.empty())
         {
             Window* w = _windows.back().get();
@@ -3122,6 +3165,11 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
                 cx = cy = -1;
             _ctx.sim->Herds().SetPointer(cx, cy);
         }
+        if (_historyBarDrag)
+        {
+            MoveHistoryThumb(y, _historyBarDragDY);
+            return true;
+        }
         if (_scrollDrag && _ctx.view)
         {
             ScrollbarDrag(x, y);
@@ -3175,7 +3223,7 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         MouseState(&mx, &my);
         if (_historyOpen && HistoryBox().Contains(mx / s, my / s))
         {
-            _historyTop = std::max(0, _historyTop - 3 * e.wheel.y);
+            _historyTop = std::clamp(_historyTop - 3 * e.wheel.y, 0, HistoryMaxTop());
             return true;
         }
         if (_openMenu < 0)
@@ -3187,11 +3235,13 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         if (_historyOpen)
         {
             const SDL_Keycode k = e.key.keysym.sym;
-            if (k == SDLK_ESCAPE) { _historyOpen = false; return true; }
+            if (k == SDLK_ESCAPE) { _historyOpen = false; _historyBarDrag = false; return true; }
             if (k == SDLK_UP) { _historyTop = std::max(0, _historyTop - 1); return true; }
-            if (k == SDLK_DOWN) { _historyTop++; return true; }
+            if (k == SDLK_DOWN) { _historyTop = std::min(HistoryMaxTop(), _historyTop + 1); return true; }
             if (k == SDLK_PAGEUP) { _historyTop = std::max(0, _historyTop - kHistoryRows); return true; }
-            if (k == SDLK_PAGEDOWN) { _historyTop += kHistoryRows; return true; }
+            if (k == SDLK_PAGEDOWN) { _historyTop = std::min(HistoryMaxTop(), _historyTop + kHistoryRows); return true; }
+            if (k == SDLK_HOME) { _historyTop = 0; return true; }
+            if (k == SDLK_END) { _historyTop = HistoryMaxTop(); return true; }
         }
         if (e.key.keysym.sym == SDLK_ESCAPE)
         {

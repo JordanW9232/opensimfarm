@@ -150,6 +150,7 @@ public:
         // their own icon; alphabetical, eight rows, a scroll bar on the right
         const Rect area = ListArea();
         g.Fill(area.x, area.y, area.w, area.h, kLightGrey);
+        const int n = static_cast<int>(_list.size()), nameChars = (area.w - kBar - 18) / 8;
         const auto& pal = g.Pal();
         auto argb = [&](int v) {
             const auto& p = pal[static_cast<size_t>(v & 15)];
@@ -173,28 +174,10 @@ public:
                     img[q] = argb(icon[q]);
                 g.DrawPixels(img, 16, 16, area.x, y, 16, 16);
             }
-            g.Text(area.x + 18, y + 4, e.name.substr(0, 12), chosen ? kWhite : kBlack);
+            g.Text(area.x + 18, y + 4, e.name.substr(0, static_cast<size_t>(nameChars)), chosen ? kWhite : kBlack);
         }
-        // the scroll bar: arrows at both ends, the thumb for the rows shown
-        const Rect up = UpArrow(), down = DownArrow();
-        g.Fill(up.x, up.y, kBar, area.h, kDarkGrey);
-        for (const Rect& r : { up, down })
-        {
-            g.Fill(r.x, r.y, r.w, r.h, kLightGrey);
-            g.Bevel(r.x, r.y, r.w, r.h, true);
-        }
-        for (int i = 0; i < 3; ++i)
-        {
-            g.Fill(up.x + 4 - i, up.y + 3 + i, 2 * i + 1, 1, kBlack);
-            g.Fill(down.x + 4 - i, down.y + down.h - 4 - i, 2 * i + 1, 1, kBlack);
-        }
-        const int n = static_cast<int>(_list.size());
-        if (n > kRows)
-        {
-            const Rect t = Thumb();
-            g.Fill(t.x, t.y, t.w, t.h, kLightGrey);
-            g.Bevel(t.x, t.y, t.w, t.h, true);
-        }
+        // the scroll bar: the original raised style used by SELL
+        DrawRaisedScrollbar(g, Rect{ area.x + area.w - kBar, area.y, kBar, area.h }, Thumb());
         g.Frame(area.x - 1, area.y - 1, area.w + 2, area.h + 2, kBlack);
 
         // the three read-outs are printed left-aligned into light grey boxes of 13, 6 and 3 characters
@@ -271,7 +254,7 @@ public:
     }
 
 private:
-    static constexpr int kRows = 8, kBar = 10;
+    static constexpr int kRows = 8, kBar = 16;
     struct Entry { std::string name; int slot; int spare; };
     std::vector<Entry> _list;
     std::string _loadedNames;
@@ -279,7 +262,9 @@ private:
     bool _barDrag = false;
     int _barDragDY = 0;
 
-    static Rect ListArea() { return { 0xB0, 0x18 - kTitleH, 128, 128 }; }
+    // two pixels in from the Crop label column at the left and four pixels in from the right edge: a 13-character
+    // name fits between the icon and the 16 pixel scroll bar
+    static Rect ListArea() { return { 0xA2, 0x18 - kTitleH, 142, 128 }; }
     static Rect UpArrow() { const Rect a = ListArea(); return { a.x + a.w - kBar, a.y, kBar, kBar }; }
     static Rect DownArrow() { const Rect a = ListArea(); return { a.x + a.w - kBar, a.y + a.h - kBar, kBar, kBar }; }
     static Rect Track() { const Rect a = ListArea(); return { a.x + a.w - kBar, a.y + kBar, kBar, a.h - 2 * kBar }; }
@@ -288,9 +273,8 @@ private:
         const int n = static_cast<int>(_list.size());
         if (n <= kRows)
             return {};
-        const Rect up = UpArrow();
-        const int track = ListArea().h - 2 * kBar, th = std::max(6, track * kRows / n);
-        return { up.x + 1, up.y + kBar + (track - th) * _top / (n - kRows), kBar - 2, th };
+        const Rect t = Track();
+        return { t.x, t.y + (t.h - kBar) * _top / (n - kRows), kBar, kBar };
     }
     void MoveThumb(int y, int offset)
     {
@@ -1285,6 +1269,46 @@ static void RaisedBox(Gfx& g, int x, int y, int w, int h)
     g.Fill(x + 1, y + h - 3, 1, 1, kWhite);
     g.Fill(x + 3, y + h - 3, w - 4, 1, kGrey);
     g.Fill(x + 2, y + h - 2, w - 3, 1, kGrey);
+}
+
+void DrawRaisedScrollbar(Gfx& g, const Rect& bar, const Rect& thumb)
+{
+    const int button = 16;
+    const int trackY = bar.y + button, trackH = bar.h - 2 * button;
+    g.Fill(bar.x + 1, trackY, bar.w - 2, trackH, kLightGrey);
+    for (int y = 0; y < trackH; ++y)
+        for (int x = 1 + (y & 1); x < bar.w - 1; x += 2)
+            g.Fill(bar.x + x, trackY + y, 1, 1, kGrey);
+    g.Fill(bar.x, trackY, 1, trackH, kBlack);
+    g.Fill(bar.x + bar.w - 1, trackY, 1, trackH, kBlack);
+    const auto arrow = [&](int x, int y, bool up) {
+        g.Fill(x, y, button, button, kLightGrey);
+        g.Frame(x, y, button, button, kBlack);
+        g.Fill(x + 1, y + 1, 13, 1, kWhite);
+        g.Fill(x + 1, y + 2, 12, 1, kWhite);
+        g.Fill(x + 1, y + 3, 2, 10, kWhite);
+        g.Fill(x + 1, y + 13, 1, 1, kWhite);
+        g.Fill(x + 14, y + 2, 1, 1, kGrey);
+        g.Fill(x + 13, y + 3, 2, 10, kGrey);
+        g.Fill(x + 3, y + 13, 12, 1, kGrey);
+        g.Fill(x + 2, y + 14, 13, 1, kGrey);
+        if (up)
+        {
+            for (int i = 0; i < 4; ++i)
+                g.Fill(x + 7 - i, y + 3 + i, 2 * i + 1, 1, kBlack);
+            g.Fill(x + 6, y + 7, 3, 5, kBlack);
+        }
+        else
+        {
+            g.Fill(x + 6, y + 3, 3, 5, kBlack);
+            for (int i = 0; i < 4; ++i)
+                g.Fill(x + 4 + i, y + 8 + i, 7 - 2 * i, 1, kBlack);
+        }
+    };
+    arrow(bar.x, bar.y, true);
+    arrow(bar.x, bar.y + bar.h - button, false);
+    if (thumb.w > 0 && thumb.h > 0)
+        RaisedBox(g, thumb.x, thumb.y, thumb.w, thumb.h);
 }
 // a 28 x 28 category button shown pressed (BUY and SELL): the edges swap (grey top/left, white bottom/right) and a grey shadow
 // runs along the right and bottom just outside the frame; the picture inside stays
