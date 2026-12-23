@@ -3,7 +3,7 @@
 # Licensed under the GNU General Public License version 3 (see LICENSE.txt).
 #
 # package.sh [windows] [rpm] [deb] [tar]  (none = all four): builds the release packages into engine/dist/
-#   windows  OpenSimFarm-VERSION-windows-x64-setup.exe (NSIS installer) and OpenSimFarm-VERSION-windows-x64.zip
+#   windows  OpenSimFarm-VERSION-windows-x64-setup.msi (WiX installer built with wixl) and OpenSimFarm-VERSION-windows-x64.zip
 #   rpm      opensimfarm-VERSION-1.x86_64.rpm
 #   deb      opensimfarm_VERSION-1_amd64.deb
 #   tar      OpenSimFarm-VERSION-linux-x64.tar.gz (the program in a folder of its own; needs the system's SDL2)
@@ -14,7 +14,7 @@
 # Needs (full instructions: engine/BUILDING.md "Building the installers"):
 #   all      cmake, python3 with Pillow, Zig from pip (python3 -m pip install --user ziglang)
 #   Windows  SDL2 MinGW files ($SDL2_MINGW: the x86_64-w64-mingw32 folder of the official SDL2-devel-2.x-mingw.tar.gz),
-#            NSIS 3 (makensis on the PATH, or $NSIS_ROOT holding usr/bin/makensis and usr/share/nsis), 7z for the zip
+#            msitools (wixl, msibuild and msiinfo on the PATH, or $MSITOOLS_ROOT holding usr/bin/wixl and usr/share/wixl-*), 7z for the zip
 #   Linux    SDL2 headers (the system's SDL2 development package, or $SDL2_ROOT), rpmbuild for the rpm, ar for the deb
 # Build folders: build-win/ and build-pkg/ ($BUILD_WIN, $BUILD_PKG); configured with packaging/toolchains/ when new.
 set -euo pipefail
@@ -24,7 +24,7 @@ VERSION=$(sed -n 's/^project(OpenSimFarm VERSION \([0-9.]*\).*/\1/p' "$ENGINE/CM
 DIST=$ENGINE/dist
 WORK=$DIST/.work
 SDL2_MINGW=${SDL2_MINGW:-$HOME/tools/sdl2-mingw/SDL2-2.30.9/x86_64-w64-mingw32}
-NSIS_ROOT=${NSIS_ROOT:-$ROOT/work/tools/nsis/root}
+MSITOOLS_ROOT=${MSITOOLS_ROOT:-$ROOT/work/tools/msitools/root}
 SDL2_ROOT=${SDL2_ROOT:-$HOME/tools/sdl2/usr}
 BUILD_WIN=${BUILD_WIN:-$ENGINE/build-win}
 BUILD_PKG=${BUILD_PKG:-$ENGINE/build-pkg}
@@ -52,13 +52,23 @@ python3 -c "import PIL" 2>/dev/null || { echo "package.sh: Pillow is missing (py
 python3 -m ziglang version >/dev/null 2>&1 || { echo "package.sh: Zig is missing (python3 -m pip install --user ziglang)" >&2; exit 1; }
 if has windows; then
     [ -f "$SDL2_MINGW/lib/libSDL2.a" ] || { echo "package.sh: no SDL2 MinGW files in $SDL2_MINGW (set SDL2_MINGW)" >&2; exit 1; }
-    if [ -x "$NSIS_ROOT/usr/bin/makensis" ]; then
-        MAKENSIS=("env" "NSISDIR=$NSIS_ROOT/usr/share/nsis" "$NSIS_ROOT/usr/bin/makensis")
-    elif command -v makensis >/dev/null 2>&1; then
-        MAKENSIS=(makensis)
-    else
-        echo "package.sh: NSIS is missing (install nsis, or set NSIS_ROOT)" >&2; exit 1
+    if [ -x "$MSITOOLS_ROOT/usr/bin/wixl" ]; then
+        export PATH="$MSITOOLS_ROOT/usr/bin:$PATH"
+        for d in "$MSITOOLS_ROOT/usr/lib64" "$MSITOOLS_ROOT/usr/lib"; do
+            if [ -d "$d" ]; then export LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+        done
     fi
+    need wixl "install msitools, or set MSITOOLS_ROOT"
+    need msibuild "install msitools, or set MSITOOLS_ROOT"
+    need msiinfo "install msitools, or set MSITOOLS_ROOT"
+    WIXL_PREFIX=$(cd "$(dirname "$(command -v wixl)")/.." && pwd)
+    WIXL_SHARE=
+    for d in "$WIXL_PREFIX"/share/wixl-*; do
+        if [ -d "$d/ext" ] && [ -d "$d/include" ]; then WIXL_SHARE=$d; fi
+    done
+    WIXL_EXTDIR=${WIXL_EXTDIR:-${WIXL_SHARE:+$WIXL_SHARE/ext}}
+    WIXL_WXIDIR=${WIXL_WXIDIR:-${WIXL_SHARE:+$WIXL_SHARE/include}}
+    [ -d "$WIXL_EXTDIR" ] && [ -d "$WIXL_WXIDIR" ] || { echo "package.sh: wixl UI files are missing (set WIXL_EXTDIR and WIXL_WXIDIR)" >&2; exit 1; }
     need 7z "install p7zip or 7zip"
 fi
 if has rpm; then need rpmbuild "install rpm-build (Fedora) or rpm (Debian, Ubuntu)"; fi
@@ -88,9 +98,13 @@ if has windows; then
     fontLicences > "$S/FONT-LICENSE.txt"
     cp "$ENGINE/packaging/windows/opensimfarm.ico" "$S/"
     cp "$ENGINE/packaging/recomplauncher.json" "$S/"
-    NSI=("${MAKENSIS[@]}" -V2 -DVERSION="$VERSION" -DSTAGE="$S")
-    OUT=$DIST/OpenSimFarm-$VERSION-windows-x64-setup.exe
-    "${NSI[@]}" -DOUTFILE="$OUT" "$ENGINE/packaging/windows/opensimfarm.nsi"
+    OUT=$DIST/OpenSimFarm-$VERSION-windows-x64-setup.msi
+    rm -f "$OUT"
+    wixl -a x64 --extdir "$WIXL_EXTDIR" --wxidir "$WIXL_WXIDIR" --ext ui \
+        -D Version="$VERSION" -D StageDir="$S" \
+        -D LicenseRtf="$ENGINE/packaging/windows/License.rtf" \
+        -o "$OUT" "$ENGINE/packaging/windows/opensimfarm.wxs"
+    python3 "$ENGINE/packaging/windows/fix-wixl-control-next.py" "$OUT"
     rm -f "$DIST/OpenSimFarm-$VERSION-windows-x64.zip"
     (cd "$S" && 7z a -tzip -bso0 -bsp0 "$DIST/OpenSimFarm-$VERSION-windows-x64.zip" opensimfarm.exe README.md LICENSE.txt FONT-LICENSE.txt recomplauncher.json)
     ls -la "$OUT" "$DIST/OpenSimFarm-$VERSION-windows-x64.zip"

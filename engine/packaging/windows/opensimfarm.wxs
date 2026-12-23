@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenSimFarm - an open re-implementation of SimFarm. Copyright (c) 2026 OpenSimFarm developers.
+     Licensed under the GNU General Public License version 3 (see LICENSE.txt). -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Product Id="*"
+           Name="OpenSimFarm"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="OpenSimFarm developers"
+           UpgradeCode="7f0d4e7a-2f8e-4d1a-9f47-6a1b7a5b6c10">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <Media Id="1" Cabinet="OpenSimFarm.cab" EmbedCab="yes" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/alissonkn/opensimfarm" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPPRODUCTICON" Value="OpenSimFarmIcon" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="GAMEDIRBROWSE" Value="C:\Windows\" />
+
+    <UIRef Id="OpenSimFarmUI" />
+
+    <Icon Id="OpenSimFarmIcon" SourceFile="$(var.StageDir)/opensimfarm.ico" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="OpenSimFarm" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppShortcutFolder" Name="OpenSimFarm" />
+      </Directory>
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <Feature Id="MainFeature" Title="OpenSimFarm" Description="The game, the README and the licences." Level="1" Absent="disallow">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="ReadmeFile" />
+      <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="FontLicenseFile" />
+      <ComponentRef Id="StartMenuShortcuts" />
+    </Feature>
+    <Feature Id="DesktopShortcutFeature" Title="Desktop shortcut" Description="A shortcut on the desktop." Level="1">
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!-- The selected SimFarm folder is remembered by the game itself, through its installed executable.
+         The EXE custom action uses the installed file (no temporary copy or second executable in the package).
+         A trailing dot avoids a trailing backslash escaping the closing quote on Windows command lines:
+         C:\SimFarm and C:\SimFarm\ reach prepare as C:\SimFarm. / C:\SimFarm\. -->
+    <CustomAction Id="SetGameDirData" Property="RememberGameDir" Value="[GAMEDIR]" />
+    <CustomAction Id="RememberGameDir" FileKey="OpenSimFarmExe" ExeCommand="--prepare &quot;[CustomActionData].&quot;" Execute="deferred" Impersonate="yes" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <RemoveExistingProducts After="InstallFinalize" />
+      <Custom Action="SetGameDirData" After="InstallFiles" Condition="NOT Installed AND GAMEDIR &lt;&gt; &quot;&quot;" />
+      <Custom Action="RememberGameDir" After="SetGameDirData" Condition="NOT Installed AND GAMEDIR &lt;&gt; &quot;&quot;" />
+    </InstallExecuteSequence>
+  </Product>
+
+  <Fragment>
+    <UIRef Id="WixUI_Common" />
+
+    <UI Id="OpenSimFarmUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WixUI_Mode" Value="Minimal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="WelcomeDlg" />
+      <DialogRef Id="VerifyReadyDlg" />
+      <DialogRef Id="MaintenanceWelcomeDlg" />
+      <DialogRef Id="MaintenanceTypeDlg" />
+      <DialogRef Id="ExitDialog" />
+      <DialogRef Id="CancelDlg" />
+
+      <!-- Licence page (based on WixUI_WelcomeEulaDlg, with Next to the folder pages). -->
+      <Dialog Id="LicenseDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="WixUI_Bmp_Dialog" />
+        <Control Id="Title" Type="Text" X="130" Y="6" Width="225" Height="30" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Please read the [ProductName] License Agreement" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="LicenseAcceptedCheckBox" Type="CheckBox" X="130" Y="207" Width="226" Height="18" CheckBoxValue="1" Property="LicenseAccepted" Text="I accept the terms in the License Agreement" />
+        <Control Id="Back" Type="PushButton" X="156" Y="243" Width="56" Height="17" Disabled="yes" Text="Back" />
+        <Control Id="Next" Type="PushButton" X="212" Y="243" Width="80" Height="17" Default="yes" Text="Next" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;">
+          <Publish Event="NewDialog" Value="InstallDirDlg" Condition="LicenseAccepted = &quot;1&quot;" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="LicenseText" Type="ScrollableText" X="130" Y="36" Width="226" Height="162" Sunken="yes" TabSkip="no">
+          <Text SourceFile="$(var.LicenseRtf)" />
+        </Control>
+      </Dialog>
+
+      <!-- Installation folder page. -->
+      <Dialog Id="InstallDirDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Destination Folder" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="330" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose where to install [ProductName]." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="FolderLabel" Type="Text" X="20" Y="60" Width="330" Height="15" NoPrefix="yes" Text="Install [ProductName] in this folder:" />
+        <Control Id="Folder" Type="PathEdit" X="20" Y="83" Width="330" Height="18" Property="WIXUI_INSTALLDIR" Indirect="yes" />
+        <Control Id="ChangeFolder" Type="PushButton" X="20" Y="110" Width="70" Height="17" Text="Change...">
+          <Publish Property="_BrowseProperty" Value="ProgramsFolder" Order="1" Condition="1" />
+          <Publish Event="SpawnDialog" Value="BrowseDlg" Order="2" Condition="1" />
+        </Control>
+        <Control Id="Note" Type="Text" X="20" Y="140" Width="330" Height="30" NoPrefix="yes" Text="The default folder is under your user profile and needs no administrator rights. When you choose another folder, OpenSimFarm is installed in an OpenSimFarm subfolder." />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="Back">
+          <Publish Event="NewDialog" Value="LicenseDlg" Order="1" Condition="1" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="Next">
+          <Publish Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]" Order="1" Condition="1" />
+          <Publish Event="NewDialog" Value="GameDirDlg" Order="2" Condition="1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" Condition="1" />
+        </Control>
+      </Dialog>
+
+      <!-- SimFarm folder page. -->
+      <Dialog Id="GameDirDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Your SimFarm folder" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="330" Height="15" Transparent="yes" NoPrefix="yes" Text="Where your own copy of SimFarm is." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Intro" Type="Text" X="20" Y="54" Width="330" Height="42" NoPrefix="yes" Text="OpenSimFarm contains none of the original game's files. It reads the game files from your own SimFarm folder (holding MEGADATA.IDX and MEGADATA.EEA), or the SimFarm for Windows CD. It only reads them and changes nothing there." />
+        <Control Id="FolderLabel" Type="Text" X="20" Y="102" Width="330" Height="24" NoPrefix="yes" Text="SimFarm folder (you can also leave this empty; the game will ask when it starts):" />
+        <Control Id="GameDir" Type="Edit" X="20" Y="130" Width="330" Height="18" Property="GAMEDIR" />
+        <Control Id="ChangeFolder" Type="PushButton" X="20" Y="157" Width="70" Height="17" Text="Change...">
+          <Publish Property="GAMEDIRBROWSE" Value="[GAMEDIR]" Order="1" Condition="GAMEDIR" />
+          <Publish Property="GAMEDIRBROWSE" Value="[SystemFolder]" Order="2" Condition="NOT GAMEDIR" />
+          <Publish Event="SpawnDialog" Value="GameBrowseDlg" Order="3" Condition="1" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="Back">
+          <Publish Event="NewDialog" Value="InstallDirDlg" Order="1" Condition="1" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="Next">
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="1" Condition="1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" Condition="1" />
+        </Control>
+      </Dialog>
+
+      <!-- Folder browser for the installation folder (standard _BrowseProperty pattern). -->
+      <Dialog Id="BrowseDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="PathEdit" Type="PathEdit" X="25" Y="202" Width="320" Height="18" Property="_BrowseProperty" Indirect="yes" />
+        <Control Id="OK" Type="PushButton" X="240" Y="243" Width="56" Height="17" Default="yes" Text="OK">
+          <Publish Event="SetTargetPath" Value="[_BrowseProperty]" Condition="1" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Condition="1" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="Reset" Value="0" Condition="1" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Condition="1" Order="2" />
+        </Control>
+        <Control Id="ComboLabel" Type="Text" X="25" Y="58" Width="44" Height="10" TabSkip="no" Text="Look in:" />
+        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="70" Y="55" Width="220" Height="80" Property="_BrowseProperty" Indirect="yes" Fixed="yes" Remote="yes">
+          <Subscribe Event="IgnoreChange" Attribute="IgnoreChange" />
+        </Control>
+        <Control Id="Up" Type="PushButton" X="298" Y="55" Width="19" Height="19" ToolTip="Up one level" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_Up">
+          <Publish Event="DirectoryListUp" Value="0" Condition="1" />
+        </Control>
+        <Control Id="NewFolder" Type="PushButton" X="325" Y="55" Width="19" Height="19" ToolTip="Create a new folder" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_New">
+          <Publish Event="DirectoryListNew" Value="0" Condition="1" />
+        </Control>
+        <Control Id="DirectoryList" Type="DirectoryList" X="25" Y="83" Width="320" Height="98" Property="_BrowseProperty" Indirect="yes" Sunken="yes" TabSkip="no" />
+        <Control Id="PathLabel" Type="Text" X="25" Y="190" Width="320" Height="10" TabSkip="no" Text="Folder:" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose the folder that will contain OpenSimFarm." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Change Folder" />
+      </Dialog>
+
+      <!-- Folder browser for the SimFarm folder (own property, so no SetTargetPath). -->
+      <Dialog Id="GameBrowseDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="PathEdit" Type="PathEdit" X="25" Y="202" Width="320" Height="18" Property="GAMEDIRBROWSE" />
+        <Control Id="OK" Type="PushButton" X="240" Y="243" Width="56" Height="17" Default="yes" Text="OK">
+          <Publish Property="GAMEDIR" Value="[GAMEDIRBROWSE]" Condition="1" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Condition="1" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="Reset" Value="0" Condition="1" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Condition="1" Order="2" />
+        </Control>
+        <Control Id="ComboLabel" Type="Text" X="25" Y="58" Width="44" Height="10" TabSkip="no" Text="Look in:" />
+        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="70" Y="55" Width="220" Height="80" Property="GAMEDIRBROWSE" Fixed="yes" Remote="yes">
+          <Subscribe Event="IgnoreChange" Attribute="IgnoreChange" />
+        </Control>
+        <Control Id="Up" Type="PushButton" X="298" Y="55" Width="19" Height="19" ToolTip="Up one level" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_Up">
+          <Publish Event="DirectoryListUp" Value="0" Condition="1" />
+        </Control>
+        <Control Id="NewFolder" Type="PushButton" X="325" Y="55" Width="19" Height="19" ToolTip="Create a new folder" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_New">
+          <Publish Event="DirectoryListNew" Value="0" Condition="1" />
+        </Control>
+        <Control Id="DirectoryList" Type="DirectoryList" X="25" Y="83" Width="320" Height="98" Property="GAMEDIRBROWSE" Sunken="yes" TabSkip="no" />
+        <Control Id="PathLabel" Type="Text" X="25" Y="190" Width="320" Height="10" TabSkip="no" Text="Folder:" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Browse to your SimFarm folder." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Choose SimFarm Folder" />
+      </Dialog>
+
+      <!-- Dialog transitions and standard maintenance flow. -->
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" Condition="1" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="GameDirDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="3" Condition="Installed AND PATCH" />
+
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" Order="1" Condition="1" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" Order="1" Condition="1" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" Order="1" Condition="1" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" Order="1" Condition="1" />
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="1" Condition="Installed AND PATCH" />
+
+      <InstallUISequence>
+        <Show Dialog="WelcomeDlg" Before="LicenseDlg" Condition="Installed AND PATCH" />
+        <Show Dialog="LicenseDlg" Before="ProgressDlg" Condition="NOT Installed" />
+      </InstallUISequence>
+    </UI>
+  </Fragment>
+
+  <Fragment>
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="4a4f4a1d-6b3d-4f2d-9a41-63c4b2e2d001">
+        <File Id="OpenSimFarmExe" Source="$(var.StageDir)/opensimfarm.exe" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\OpenSimFarm" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="no" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      </Component>
+      <Component Id="ReadmeFile" Guid="4a4f4a1d-6b3d-4f2d-9a41-63c4b2e2d002">
+        <File Id="ReadmeFile" Source="$(var.StageDir)/README.md" KeyPath="yes" />
+      </Component>
+      <Component Id="LicenseFile" Guid="4a4f4a1d-6b3d-4f2d-9a41-63c4b2e2d003">
+        <File Id="LicenseFile" Source="$(var.StageDir)/LICENSE.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="FontLicenseFile" Guid="4a4f4a1d-6b3d-4f2d-9a41-63c4b2e2d004">
+        <File Id="FontLicenseFile" Source="$(var.StageDir)/FONT-LICENSE.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="DesktopShortcut" Guid="4a4f4a1d-6b3d-4f2d-9a41-63c4b2e2d006">
+        <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="OpenSimFarm" Target="[#OpenSimFarmExe]" WorkingDirectory="INSTALLFOLDER" Icon="OpenSimFarmIcon" />
+        <RegistryValue Root="HKCU" Key="Software\OpenSimFarm" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+
+  <Fragment>
+    <DirectoryRef Id="AppShortcutFolder">
+      <Component Id="StartMenuShortcuts" Guid="4a4f4a1d-6b3d-4f2d-9a41-63c4b2e2d005">
+        <Shortcut Id="StartMenuShortcut" Name="OpenSimFarm" Target="[#OpenSimFarmExe]" WorkingDirectory="INSTALLFOLDER" Icon="OpenSimFarmIcon" />
+        <Shortcut Id="ReconfigureShortcut" Name="OpenSimFarm - choose SimFarm folder" Target="[#OpenSimFarmExe]" Arguments="--reconfigure" WorkingDirectory="INSTALLFOLDER" Icon="OpenSimFarmIcon" />
+        <RegistryValue Root="HKCU" Key="Software\OpenSimFarm" Name="StartMenuShortcuts" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveAppShortcutFolder" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>
