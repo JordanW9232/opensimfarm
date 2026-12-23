@@ -41,7 +41,7 @@
 
   // ---- what each file is
   var KINDS = [
-    { kind: "setup", test: /windows.*setup\.exe$/i, os: "🪟", label: "Windows installer" },
+    { kind: "setup", test: /windows.*setup\.(?:exe|msi)$/i, os: "🪟", label: "Windows installer" },
     { kind: "zip", test: /windows.*\.zip$/i, os: "📦", label: "Windows zip (no install)" },
     { kind: "deb", test: /\.deb$/i, os: "🐧", label: "Debian / Ubuntu (.deb)" },
     { kind: "rpm", test: /\.rpm$/i, os: "🎩", label: "Fedora / openSUSE (.rpm)" },
