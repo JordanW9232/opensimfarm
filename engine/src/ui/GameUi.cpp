@@ -720,25 +720,33 @@ std::string GameUi::StatusText()
         return text;
     const bool showMode = BuildModeAvailable(_tool);
     const char* modeName = Tr(kBuildModeNames[static_cast<int>(_buildMode)]);
-    if (_phone && PhonePathMode() && _shapeDrag && !_shapeSuppressed && !_phonePathStartSet &&
-        !PhonePathStartAllowed(_buildX, _buildY))
-        return Tr("Cannot build here");
     if (_shapeDrag && !_shapeSuppressed && !_shapePath.empty())
     {
-        if (_phone && PhonePathMode())
-            return Tr(_shapeBuildable ? "Tap highlight: build" : "Cannot build here");
         const ToolInfo& info = GetToolInfo(_tool);
         int count = 0;
         for (const auto& [x, y] : _shapePath)
             if (!BuildShapeTileSkipped(*_ctx.state, _tool, x, y))
                 ++count;
+        const long long total = static_cast<long long>(info.cost) * count;
+        if (_phone && PhonePathMode())
+        {
+            // The phone has only a narrow single-line status row: keep the numbers together, and let the bars
+            // temporarily hide the speed while a shape is being chosen. The cross on the map says where it is blocked.
+            std::string text = std::string(modeName) + "  " + std::to_string(count) + "x" + std::to_string(info.cost) + "=" +
+                               std::to_string(total);
+            if (!_shapeBuildable && !_shapeRefusal.empty())
+                text += "  " + _shapeRefusal;
+            return text;
+        }
         if (count == 1)
             text = showMode ? TrF("{0}  Mode: {1}  Cost: {2}", Tr(info.name), modeName, info.cost)
                             : TrF("{0}  Cost: {1}", Tr(info.name), info.cost);
         else
             text = showMode ? TrF("{0}  Mode: {1}  Cost: {2}x{3}={4}", Tr(info.name), modeName, info.cost, count,
-                                  static_cast<long long>(info.cost) * count)
-                            : TrF("{0}  Cost: {1}x{2}={3}", Tr(info.name), info.cost, count, static_cast<long long>(info.cost) * count);
+                                  total)
+                            : TrF("{0}  Cost: {1}x{2}={3}", Tr(info.name), info.cost, count, total);
+        if (!_shapeBuildable && !_shapeRefusal.empty())
+            text += "  " + _shapeRefusal;
         return text;
     }
     if (_openMenu < 0 && _events.empty() && !_drag && BuildModeAvailable(_tool) && !WindowAt(_lastMx, _lastMy))
@@ -834,7 +842,7 @@ void GameUi::DrawEditFrame()
     const Rect m = MapRect();
     const int right = m.x + m.w, bottom = m.y + m.h;   // 624, 464 at 640x480
     // palette column and status row
-    _g.Fill(kPaletteX, kPalTop, PaletteW(), bottom - kPalTop, kLightGrey);
+    _g.Fill(kPaletteX, kPalTop, PaletteW(), _h - kPalTop, kLightGrey); // the column reaches the screen's bottom edge
     _g.Fill(MapLeft(), kStatusY, right - MapLeft(), kStatusH, kLightGrey);
     _g.Frame(MapLeft() + 16, kStatusY, right - MapLeft() - 16, kStatusH, kBlack);
     // a bevelled button with a black arrow (shaft and head), as on the original's scroll buttons; the head is as
@@ -878,19 +886,19 @@ void GameUi::DrawEditFrame()
     const int B = kScrollBar, A = kScrollArrow;
     // checkered tracks: light grey with every other pixel dark
     _g.Fill(right, m.y, B, bottom - A - m.y, kLightGrey);
-    _g.Fill(A, bottom, right - 2 * A, B, kLightGrey);
+    _g.Fill(m.x + A, bottom, right - m.x - 2 * A, B, kLightGrey); // only under the map, flush with the palette
     for (int y = m.y; y < bottom - A; ++y)
         for (int x = right + (y & 1); x < right + B; x += 2)
             _g.Fill(x, y, 1, 1, kDarkGrey);
     for (int y = bottom; y < bottom + B; ++y)
-        for (int x = A + (y & 1); x < right - A; x += 2)
+        for (int x = m.x + A + (y & 1); x < right - A; x += 2)
             _g.Fill(x, y, 1, 1, kDarkGrey);
-    const int vTrack = bottom - A - m.y, hTrack = right - 2 * A;
+    const int vTrack = bottom - A - m.y, hTrack = right - m.x - 2 * A;
     _g.Fill(right + 1, m.y + static_cast<int>(ThumbFraction(vy, vh, cells) * (vTrack - A)), B - 2, A, kWhite);
-    _g.Fill(A + static_cast<int>(ThumbFraction(vx, vw, cells) * (hTrack - A)), bottom + 1, A, B - 2, kWhite);
+    _g.Fill(m.x + A + static_cast<int>(ThumbFraction(vx, vw, cells) * (hTrack - A)), bottom + 1, A, B - 2, kWhite);
     button(right, kStatusY, B, kStatusH, 0);
     button(right, bottom - A, B, A, 2);
-    button(0, bottom, A, B, 3);
+    button(m.x, bottom, A, B, 3);
     button(right - A, bottom, A, B, 1);
     _g.Fill(right, bottom, B, B, kLightGrey);
     _g.Bevel(right, bottom, B, B, true);
@@ -917,7 +925,7 @@ bool GameUi::FrameClick(int x, int y)
     const int B = kScrollBar, A = kScrollArrow;
     if (x >= right && x < right + B && y >= kStatusY && y < bottom)
         dy = y < m.y ? -1 : y >= bottom - A ? 1 : (y - m.y < ThumbFraction(vy, vh, _ctx.view->MapSize()) * (bottom - 2 * A - m.y) ? -static_cast<int>(vh) : static_cast<int>(vh));
-    else if (y >= bottom && y < bottom + B && x >= 0 && x < right)
+    else if (y >= bottom && y < bottom + B && x >= m.x && x < right)
         dx = x < A ? -1 : x >= right - A ? 1 : (x - A < ThumbFraction(vx, vw, _ctx.view->MapSize()) * (right - 3 * A) ? -static_cast<int>(vw) : static_cast<int>(vw));
     else
         return false;
@@ -971,7 +979,7 @@ Rect GameUi::PaletteCell(int i) const
 {
     // one 24-pixel line per item: the 12 tools, PLANT, SPRAY; the >> / << button sits at the panel's foot.
     if (i == 15)
-        return { kPaletteX, MapRect().y + MapRect().h - kToggleH, PaletteW(), kToggleH };
+        return { kPaletteX, _h - kToggleH, PaletteW(), kToggleH };
     return { kPaletteX, kPalTop + 24 * i, PaletteW(), 24 };
 }
 
@@ -1037,13 +1045,26 @@ int GameUi::BuildModeMenuModeAt(int x, int y) const
     return kBuildModeMenuOrder[slot];
 }
 
-// The four mode icons are PNG pixel art (engine/images/build-modes/*.png). The build embeds them as fixed RGB pixels
-// in buildmode_icons_builtin.cpp, and this draws them through Gfx's pixel texture path. Fixed colours keep them out of
-// weather palettes.
-static void DrawBuildModeIcon(Gfx& g, int mode, int x, int y, int s = 1)
+// Each icon is a beveled face with a 3 x 3 grid of simplified placed-tool micro-tiles
+// (engine/images/build-modes/<tool>_<mode>.png). The build embeds the PNGs as fixed RGB pixels in
+// buildmode_icons_builtin.cpp; fixed colours keep them out of weather palettes.
+static int BuildModeIconTool(Tool tool)
 {
-    std::vector<uint32_t> argb(kBuildModeIcons[mode],
-                               kBuildModeIcons[mode] + kBuildModeIconWidth * kBuildModeIconHeight);
+    switch (tool)
+    {
+    case Tool::PavedRoad: return 0;
+    case Tool::DirtRoad: return 1;
+    case Tool::Fence: return 2;
+    case Tool::Ditch: return 3;
+    case Tool::Trees: return 4;
+    default: return 0;
+    }
+}
+
+static void DrawBuildModeIcon(Gfx& g, Tool tool, int mode, int x, int y, int s = 1)
+{
+    const uint32_t* pixels = kBuildModeIcons[BuildModeIconTool(tool)][mode];
+    std::vector<uint32_t> argb(pixels, pixels + kBuildModeIconWidth * kBuildModeIconHeight);
     g.DrawPixels(argb, kBuildModeIconWidth, kBuildModeIconHeight, x, y, kBuildModeIconWidth * s,
                  kBuildModeIconHeight * s);
 }
@@ -1066,7 +1087,7 @@ void GameUi::DrawBuildModePicker()
         const int x = b.x / k, y = b.y / k;
         _g.Fill(x, y, 48, 32, kLightGrey);
         _g.Fill(x, y, 32, 32, _buildModeMenuOpen ? kGrey : kLightGrey);
-        DrawBuildModeIcon(_g, static_cast<int>(_buildMode), x + 4, y + 4, 1);
+        DrawBuildModeIcon(_g, _tool, static_cast<int>(_buildMode), x + 4, y + 4, 1);
         _g.Frame(x, y, 32, 32, kBlack);
         _g.Bevel(x + 1, y + 1, 30, 30, !_buildModeMenuOpen);
         const int cx = x + 40;
@@ -1088,7 +1109,7 @@ void GameUi::DrawBuildModePicker()
                 const bool hover = BuildModeMenuModeAt(_lastMx, _lastMy) == mode;
                 const bool active = static_cast<int>(_buildMode) == mode;
                 _g.Fill(bx + 2, ry, 32, 32, (active || hover) ? kGrey : kLightGrey);
-                DrawBuildModeIcon(_g, mode, bx + 6, ry + 4, 1);
+                DrawBuildModeIcon(_g, _tool, mode, bx + 6, ry + 4, 1);
                 _g.Frame(bx + 2, ry, 32, 32, kBlack);
                 _g.Bevel(bx + 3, ry + 1, 30, 30, !active);
             }
@@ -1097,7 +1118,7 @@ void GameUi::DrawBuildModePicker()
         return;
     }
     _g.Fill(b.x, b.y, b.w, b.h, kLightGrey);
-    DrawBuildModeIcon(_g, static_cast<int>(_buildMode), b.x, b.y, k);
+    DrawBuildModeIcon(_g, _tool, static_cast<int>(_buildMode), b.x, b.y, k);
     const int cx = b.x + (kBuildModeButton + (kBuildPickerW - kBuildModeButton) / 2) * k;
     const int arrowY = 10 * k;
     _g.Fill(cx - 3 * k, b.y + arrowY, 7 * k, k, kBlack);
@@ -1117,7 +1138,7 @@ void GameUi::DrawBuildModePicker()
         const bool hover = BuildModeMenuModeAt(_lastMx, _lastMy) == mode;
         if (hover)
             _g.Fill(r.x, r.y, r.w, r.h, kNavy);
-        DrawBuildModeIcon(_g, mode, r.x, r.y, k);
+        DrawBuildModeIcon(_g, _tool, mode, r.x, r.y, k);
         const bool active = static_cast<int>(_buildMode) == mode;
         IconBevel(r.x, r.y, active, kBuildModeButton * k, k);
         if (_toolNames)
@@ -1373,19 +1394,7 @@ bool GameUi::PaletteClick(int x, int y)
             {
                 const BuildMode chosen = static_cast<BuildMode>(mode);
                 if (_buildMode != chosen)
-                {
-                    _buildMode = chosen;
-                    if (_phone && _buildActive)
-                    {
-                        // The old mode's preview cannot remain highlighted under a different shape rule.
-                        if (_shapeDrag)
-                            CancelShapeDrag();
-                        _buildActive = false;
-                        _panelHeld = -1;
-                        _buildPaths.clear();
-                        _buildTrail.clear();
-                    }
-                }
+                    SetBuildMode(chosen);
                 Click();
             }
             _buildModeMenuOpen = false;
@@ -1406,7 +1415,7 @@ bool GameUi::PaletteClick(int x, int y)
         if (PaletteCell(i).Contains(x, y))
             cell = i;
     if (cell < 0)
-        return x >= kPaletteX && x < kPaletteX + PaletteW() && y >= kPalTop && y < MapRect().y + MapRect().h; // the column's gaps
+        return x >= kPaletteX && x < kPaletteX + PaletteW() && y >= kPalTop && y < _h; // the column's gaps
     if (cell < 12)
     {
         const Tool t = kPaletteGrid[cell / 2][cell % 2];
@@ -1579,6 +1588,24 @@ bool GameUi::ShapeDragTool() const
     return _buildMode != BuildMode::Freeform && BuildModeAvailable(_tool) && _ctx.view && _ctx.state && _ctx.sim;
 }
 
+void GameUi::SetBuildMode(BuildMode chosen)
+{
+    if (_buildMode == chosen)
+        return;
+    _buildMode = chosen;
+    _buildModeMenuOpen = false;
+    // The old mode's preview cannot remain highlighted under a different shape rule.
+    if (_shapeDrag)
+        CancelShapeDrag();
+    if (_phone && _buildActive)
+    {
+        _buildActive = false;
+        _panelHeld = -1;
+        _buildPaths.clear();
+        _buildTrail.clear();
+    }
+}
+
 void GameUi::BeginShapeDrag(int px, int py)
 {
     _shapeDrag = false;
@@ -1665,8 +1692,6 @@ void GameUi::FinishShapeDrag()
     {
         if (!refusal.empty())
             ShowMessage(refusal);
-        else
-            ShowMessage(Tr("The whole path cannot be built."));
         if (onSound)
             onSound("uhoh.voc");
         return;
@@ -1713,6 +1738,27 @@ static void DrawCellHoverFrame(SDL_Renderer* rd, const SDL_Rect& r, HoverTone to
     SDL_RenderDrawRect(rd, &inner);
 }
 
+// A bright red X with a dark, thick under-stroke so it reads on any ground or crop. It marks only the first
+// blocking tile of a failed build preview; ordinary planned tiles stay white and skipped tiles stay yellow.
+static void DrawBlockerCross(SDL_Renderer* rd, const SDL_Rect& r)
+{
+    const int inset = std::max(2, std::min(r.w, r.h) / 4);
+    const int x0 = r.x + inset, y0 = r.y + inset, x1 = r.x + r.w - inset - 1, y1 = r.y + r.h - inset - 1;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    const auto stroke = [&](int thickness) {
+        for (int d = -thickness; d <= thickness; ++d)
+        {
+            SDL_RenderDrawLine(rd, x0 + d, y0, x1 + d, y1);
+            SDL_RenderDrawLine(rd, x0 + d, y1, x1 + d, y0);
+        }
+    };
+    SDL_SetRenderDrawColor(rd, 0, 0, 0, 255);
+    stroke(2);
+    SDL_SetRenderDrawColor(rd, 255, 64, 64, 255);
+    stroke(1);
+}
+
 void GameUi::DrawShapePreview()
 {
     if (!_shapeDrag || _shapeSuppressed || _shapePath.empty() || !_ctx.view || !_ctx.state)
@@ -1724,6 +1770,9 @@ void GameUi::DrawShapePreview()
     SDL_GetRenderDrawColor(rd, &red, &green, &blue, &alpha);
     const SDL_Rect clip = MapPixels();
     SDL_RenderSetClipRect(rd, &clip);
+    BuildPath shape;
+    shape.cells = _shapePath;
+    const std::vector<bool> blocked = BuildShapeBlockedTiles(*_ctx.state, *_ctx.sim, _tool, shape, _toolParam);
     bool allSkipped = true;
     for (const auto& [x, y] : _shapePath)
         if (!BuildShapeTileSkipped(*_ctx.state, _tool, x, y))
@@ -1731,16 +1780,17 @@ void GameUi::DrawShapePreview()
             allSkipped = false;
             break;
         }
-    for (const auto& [x, y] : _shapePath)
+    for (int i = 0; i < static_cast<int>(_shapePath.size()); ++i)
     {
-        HoverTone tone;
-        if (BuildShapeTileSkipped(*_ctx.state, _tool, x, y))
-            // A wholly skipped route stays yellow (and still fails on release), but any mixed route that cannot
-            // be built because of an obstacle turns all of its skipped tiles red too.
-            tone = !allSkipped && !_shapeBuildable ? HoverTone::Red : HoverTone::Yellow;
-        else
-            tone = _shapeBuildable ? HoverTone::White : HoverTone::Red;
+        const auto [x, y] = _shapePath[static_cast<size_t>(i)];
+        // A failed route is red as a whole (skipped same-kind tiles included once it is mixed with real work).
+        // Every tile that cannot be placed on gets an X as well.
+        const HoverTone tone = BuildShapeTileSkipped(*_ctx.state, _tool, x, y)
+                                  ? (!allSkipped && !_shapeBuildable ? HoverTone::Red : HoverTone::Yellow)
+                                  : (_shapeBuildable ? HoverTone::White : HoverTone::Red);
         DrawCellHoverFrame(rd, _ctx.view->CellRect(x, y), tone);
+        if (blocked[static_cast<size_t>(i)])
+            DrawBlockerCross(rd, _ctx.view->CellRect(x, y));
     }
     SDL_SetRenderDrawColor(rd, red, green, blue, alpha);
     SDL_RenderSetClipRect(rd, nullptr);
@@ -1870,6 +1920,7 @@ void GameUi::DrawTitleBar(int x, int y, int w, const std::string& title, bool ac
 
 void GameUi::DrawWindow(Window& w)
 {
+    w.UpdateLayout();
     const Rect o = w.Outer();
     _g.Fill(o.x + 4, o.y + 4, o.w, o.h, kDarkGrey); // drop shadow
     DrawTitleBar(o.x, o.y, o.w, w.title, !_windows.empty() && _windows.back().get() == &w, w.closeBox);
@@ -2736,8 +2787,6 @@ void GameUi::CommitPhonePath()
         {
             if (!_shapeRefusal.empty())
                 ShowMessage(_shapeRefusal);
-            else
-                ShowMessage(Tr("The whole path cannot be built."));
         }
         if (onSound)
             onSound("uhoh.voc");
@@ -3810,6 +3859,27 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         {
             onCommand("scale:" + std::to_string(e.key.keysym.sym - SDLK_0)); // interface size (not in the original menus)
             return true;
+        }
+        // Build modes (engine additions): Shift+1..4 follow the picker's order: Freeform, Straight, Outline, Fill.
+        // These are direct choices only (no cycling). Unmodified numbers still control the game speed in main.
+        // Never while typing in a window or flying: those handlers are above. A change cancels a preview held
+        // under the old rule.
+        if (!_phone && _windows.empty() && BuildModeAvailable(_tool) && !e.key.repeat &&
+            (e.key.keysym.mod & KMOD_SHIFT) && !(e.key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)))
+        {
+            const SDL_Keycode k = e.key.keysym.sym;
+            if (k >= SDLK_1 && k <= SDLK_4)
+            {
+                const int chosen = kBuildModeMenuOrder[k - SDLK_1];
+                if (_buildMode != static_cast<BuildMode>(chosen))
+                {
+                    SetBuildMode(static_cast<BuildMode>(chosen));
+                    Click(); // the same press feedback as clicking a different mode in the picker
+                }
+                else
+                    _buildModeMenuOpen = false;
+                return true;
+            }
         }
         if (!_windows.empty() && _windows.back()->KeyDown(e.key.keysym.sym, _ctx))
         {

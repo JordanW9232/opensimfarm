@@ -3565,3 +3565,10 @@ msgstr "Toque o destaque: construir"
 #: src/ui/GameUi.cpp
 msgid "Cannot build here"
 msgstr "Não é possível construir aqui"
+#: src/ui/Windows.cpp
+msgid "Build modes"
+msgstr "Modos de construcción"
+
+#: src/ui/Windows.cpp
+msgid "Shift+1/2/3/4 to switch build mode for the selected tool if it has any. Available for roads, fences, ditches, and trees. Freeform is the default behavior. For other modes, click and drag to place many tiles at once."
+msgstr "Shift+1/2/3/4 troca o modo de construção da ferramenta selecionada, se houver. Disponível para estradas, cercas, valas e árvores. Forma livre é o comportamento padrão. Nos demais modos, clique e arraste para colocar vários blocos de uma vez."

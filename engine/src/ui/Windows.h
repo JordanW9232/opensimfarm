@@ -54,6 +54,9 @@ public:
 
     // content-local coordinates
     virtual void DrawContent(Gfx& g, UiContext& ctx) = 0;
+    // called before the title bar, shadow and content viewport are sized for drawing: a window whose height depends
+    // on translated text updates it here so a language change is reflected in the whole frame at once.
+    virtual void UpdateLayout() {}
     virtual void Click(int /*x*/, int /*y*/, UiContext& /*ctx*/) {}
     virtual bool Drag(int /*x*/, int /*y*/, UiContext& /*ctx*/) { return false; } // pointer moved with the button held
     virtual bool Release(int /*x*/, int /*y*/, UiContext& /*ctx*/) { return false; } // the button let go; true if it ended a drag

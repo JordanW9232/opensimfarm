@@ -483,18 +483,24 @@ void GameUi::DrawPhoneBars()
     _g.SmallText(bw - 5 - arrow + 2, 4, ">", kNavy);
     static const char* const kSpeedName[5] = { N_("Ultra"), N_("Fast"), N_("Normal"), N_("Slow"), N_("Pause") };
     const std::string speed = std::string(Tr(kSpeedName[std::clamp(static_cast<int>(_ctx.sim->GetSpeed()), 0, 4)])) + " >";
+    // While a shape drag is showing its compact tile/cost summary, the speed label yields the row to it. The
+    // summary is more important during that gesture and still fits the narrow phone bar with the extra room.
+    const bool shapeSummary = _shapeDrag && !_shapeSuppressed && !_shapePath.empty();
     const int sx = bw - 5 - Gfx::SmallTextWidth(speed);
-    _g.SmallText(sx, sy + 2, speed, kNavy);
+    if (!shapeSummary)
+        _g.SmallText(sx, sy + 2, speed, kNavy);
     std::string text = StatusText();
     if (text.empty())
         text = Tr("Messages"); // (no tool: the line still opens the messages)
-    if (Gfx::SmallTextWidth(text + " >") > sx - 10)
+    const std::string suffix = shapeSummary ? "" : " >";
+    const int room = shapeSummary ? bw - 8 : sx - 10;
+    if (Gfx::SmallTextWidth(text + suffix) > room)
     {
-        while (!text.empty() && Gfx::SmallTextWidth(text + ".. >") > sx - 10)
+        while (!text.empty() && Gfx::SmallTextWidth(text + ".." + suffix) > room)
             text.pop_back();
         text += "..";
     }
-    _g.SmallText(4, sy + 2, text + " >", kNavy);
+    _g.SmallText(4, sy + 2, text + suffix, kNavy);
 
     // under it the desktop's top as it is (user 2026-11-11: "put the normal top menu all in the top bar"): the menu
     // bar's titles, each opening its items under it, and the toolbar's buttons, each opening its window

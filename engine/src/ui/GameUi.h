@@ -100,6 +100,8 @@ public:
     void SetMessagesOn(bool on) { _messagesOn = on; }
     bool ToolNamesOn() const { return _toolNames; }
     void SetToolNamesOn(bool on) { _toolNames = on; }
+    Tool CurrentTool() const { return _tool; }
+    BuildMode CurrentBuildMode() const { return _buildMode; }
     bool Modal() const { return !_events.empty(); } // an event box stops the clock
     // touch screens: whether a touch at (x, y) (window pixels after the mouse conversion) lands on the free farm map,
     // to be read as map gestures (pan, pinch, tap, long press) rather than as a mouse; touch mode also stops the edge
@@ -333,6 +335,7 @@ private:
     void CancelShapeDrag();
     void FinishShapeDrag();
     void DrawShapePreview();
+    void SetBuildMode(BuildMode mode); // picker clicks and keyboard shortcuts share this state change
     BuildMode _buildMode = BuildMode::Freeform;
     bool _shapeDrag = false, _shapeSuppressed = false;
     bool _shapeBuildable = false; // every tile of the previewed shape can be built and paid for now

@@ -912,6 +912,17 @@ BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty)
     return outline;
 }
 
+std::vector<bool> BuildShapeBlockedTiles(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param)
+{
+    std::vector<bool> blocked;
+    blocked.reserve(path.cells.size());
+    for (const auto& [x, y] : path.cells)
+    {
+        blocked.push_back(!BuildShapeTileSkipped(s, tool, x, y) && BuildCellCost(s, sim, tool, x, y, param) < 0);
+    }
+    return blocked;
+}
+
 bool CanBuildStraightPath(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param, std::string* why)
 {
     if (why)
@@ -1009,6 +1020,9 @@ int BuildModeSelfTest()
     std::string shortfall;
     check(!CanBuildStraightPath(poor, poorSim, Tool::PavedRoad, fullRoad, 0, &shortfall) && shortfall == Tr("Not enough money."),
           "one coin short rejects the whole four-tile road with the existing Not enough money message");
+    const auto poorBlocked = BuildShapeBlockedTiles(poor, poorSim, Tool::PavedRoad, fullRoad);
+    check(poorBlocked.size() == fullRoad.cells.size() && std::none_of(poorBlocked.begin(), poorBlocked.end(), [](bool b) { return b; }),
+          "an unaffordable route has no blocked tiles to mark with obstacle crosses");
     poor.cash = 120;
     check(CanBuildStraightPath(poor, poorSim, Tool::PavedRoad, fullRoad), "the exact price makes the whole road buildable");
 
@@ -1068,6 +1082,10 @@ int BuildModeSelfTest()
     check(blockedPreview.cells == std::vector<Cell>{ { 18, 10 }, { 19, 10 }, { 20, 10 }, { 21, 10 }, { 22, 10 }, { 23, 10 } },
           "a held drag still previews the route when hovering an obstacle, ending on the blocked tile");
     check(!CanBuildStraightPath(wall, wallSim, Tool::PavedRoad, blockedPreview), "a preview ending on an obstacle is rejected as a whole");
+    const auto straightBlocked = BuildShapeBlockedTiles(wall, wallSim, Tool::PavedRoad, blockedPreview);
+    check(straightBlocked.size() == blockedPreview.cells.size() && straightBlocked[5] &&
+              std::count(straightBlocked.begin(), straightBlocked.end(), true) == 1,
+          "the failed Straight preview flags its blocked target for the obstacle cross");
 
     std::printf("-- build modes: tool-specific obstacles and costs\n");
     wall.world.At(23, 10).base = 15;
@@ -1083,6 +1101,10 @@ int BuildModeSelfTest()
     const BuildPath pavedOverDirt = PlanBuildPath(wall, wallSim, Tool::PavedRoad, 18, 10, 23, 10);
     check(pavedOverDirt.cells == roadRow && CanBuildStraightPath(wall, wallSim, Tool::PavedRoad, pavedOverDirt),
           "Paved Road goes straight across an existing Dirt Road without rebuilding it");
+    const auto skippedBlocked = BuildShapeBlockedTiles(wall, wallSim, Tool::PavedRoad, pavedOverDirt);
+    check(skippedBlocked.size() == pavedOverDirt.cells.size() &&
+              std::none_of(skippedBlocked.begin(), skippedBlocked.end(), [](bool b) { return b; }),
+          "a skipped same-kind road is not flagged as an obstacle");
     wall.world.At(20, 10).base = 150; // now a paved road across the line
     check(BuildShapeTileSkipped(wall, Tool::DirtRoad, 20, 10),
           "an existing paved road is the same road type and is skipped by Dirt Road");
@@ -1211,6 +1233,15 @@ int BuildModeSelfTest()
     const BuildPath blockedBox = PlanFillPreview(fillBlocked, 22, 20, 24, 21);
     check(blockedBox.cells.size() == 6 && !CanBuildStraightPath(fillBlocked, fillBlockedSim, Tool::Fence, blockedBox),
           "Fill keeps the whole rectangle highlighted when one tile blocks it, and rejects the whole rectangle");
+    const auto fillBlockedFlags = BuildShapeBlockedTiles(fillBlocked, fillBlockedSim, Tool::Fence, blockedBox);
+    check(fillBlockedFlags.size() == blockedBox.cells.size() && fillBlockedFlags[4] &&
+              std::count(fillBlockedFlags.begin(), fillBlockedFlags.end(), true) == 1,
+          "the blocked Fill preview flags its blocked tile for an obstacle cross");
+    fillBlocked.world.At(24, 20).base = 131; // a second tree in the same rectangle
+    const auto fillTwoFlags = BuildShapeBlockedTiles(fillBlocked, fillBlockedSim, Tool::Fence, blockedBox);
+    check(fillBlockedFlags.size() == 6 && fillTwoFlags[2] && fillTwoFlags[4] &&
+              std::count(fillTwoFlags.begin(), fillTwoFlags.end(), true) == 2,
+          "every blocked Fill tile is flagged, not just the first one");
 
     std::printf("-- build modes: Outline perimeters\n");
     const BuildPath outlinePreview = PlanOutlinePreview(fill, 13, 12, 10, 10);
@@ -1278,6 +1309,10 @@ int BuildModeSelfTest()
     const BuildPath blockedRing = PlanOutlinePreview(outlineBlocked, 22, 20, 24, 22);
     check(blockedRing.cells.size() == 8 && !CanBuildStraightPath(outlineBlocked, outlineBlockedSim, Tool::Fence, blockedRing),
           "Outline rejects the whole ring when one of its perimeter tiles is blocked");
+    const auto outlineBlockedFlags = BuildShapeBlockedTiles(outlineBlocked, outlineBlockedSim, Tool::Fence, blockedRing);
+    check(outlineBlockedFlags.size() == blockedRing.cells.size() && outlineBlockedFlags[1] &&
+              std::count(outlineBlockedFlags.begin(), outlineBlockedFlags.end(), true) == 1,
+          "the blocked Outline preview flags the blocked perimeter tile, not the ring as a whole");
 
     GameState large;
     large.ResizeMap(kLargeMapSize);

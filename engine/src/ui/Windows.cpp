@@ -2087,11 +2087,12 @@ public:
 class HelpWindow : public Window
 {
 public:
-    // a plain panel with one entry per control, the description wrapped beside its name and a gap between entries
+    // a plain panel with one entry per control, both its name and description word-wrapped and a gap between entries
     // (user finding F32: the text ran over the picture's edges and was hard to read); a longer translation makes the
-    // window taller, up to the screen
-    HelpWindow() : Window(kWinHelp, N_("HOW TO PLAY"), "", 560, 328) { h = std::clamp(Layout(nullptr), 328, 416); }
+    // window taller, up to the screen (420 also fits the longest translated names on two lines)
+    HelpWindow() : Window(kWinHelp, N_("HOW TO PLAY"), "", 560, 328) { UpdateLayout(); }
     Rect CloseButton() const override { return { 0, 0, 560, h }; }
+    void UpdateLayout() override { h = std::clamp(Layout(nullptr), 328, 420); }
 
     void DrawContent(Gfx& g, UiContext&) override
     {
@@ -2110,6 +2111,7 @@ private:
         { N_("Save, load"), N_("F5 quick save, F9 quick load.") },
         { N_("Ctrl+1/2/3"), N_("Interface size.") },
         { N_("Esc"), N_("Drop the tool or close the window.") },
+        { N_("Build modes"), N_("Shift+1/2/3/4 to switch build mode for the selected tool if it has any. Available for roads, fences, ditches, and trees. Freeform is the default behavior. For other modes, click and drag to place many tiles at once.") },
         { N_("Fields"), N_("PLANT a crop on 8 x 8 cells of clear land you own, one free cell away from other fields. Machines do the work.") },
         { N_("Water"), N_("Wet soil? Dig empty ditches along the field. Dry? Fill ditches from a pump.") },
         { N_("Examine"), N_("Click a field for its schedule.") },
@@ -2121,35 +2123,45 @@ private:
     // draws the entries (g set) and returns the height they take
     static int Layout(Gfx* g)
     {
-        constexpr int kKeyX = 12, kTextX = 116, kChars = (560 - kTextX - 12) / 8;
-        int y = 10;
-        for (const auto& [key, text] : kEntries)
-        {
-            if (g)
-                g->TextFit(kKeyX, y, kTextX - kKeyX - 4, Tr(key), kBlue);
-            // words onto lines of kChars characters
+        constexpr int kKeyX = 12, kTextX = 116, kKeyChars = (kTextX - kKeyX - 4) / 8, kChars = (560 - kTextX - 12) / 8;
+        const auto wrap = [](const std::string& text, size_t columns) {
+            std::vector<std::string> lines;
             std::string line, word;
-            const std::string t = std::string(Tr(text)) + " ";
-            for (char ch : t)
+            for (char ch : text + " ")
             {
                 if (ch != ' ')
                 {
                     word += ch;
                     continue;
                 }
-                if (!line.empty() && line.size() + 1 + word.size() > static_cast<size_t>(kChars))
+                if (!line.empty() && line.size() + 1 + word.size() > columns)
                 {
-                    if (g)
-                        g->Text(kTextX, y, line, kBlack);
-                    y += 10;
+                    lines.push_back(line);
                     line.clear();
                 }
                 line += (line.empty() ? "" : " ") + word;
                 word.clear();
             }
-            if (!line.empty() && g)
-                g->Text(kTextX, y, line, kBlack);
-            y += 15; // a gap between entries (all fit in the window, user finding: the Help text ran over)
+            if (!line.empty())
+                lines.push_back(line);
+            return lines;
+        };
+        int y = 10;
+        for (const auto& [key, text] : kEntries)
+        {
+            const std::vector<std::string> keyLines = wrap(Tr(key), kKeyChars);
+            const std::vector<std::string> textLines = wrap(Tr(text), kChars);
+            const size_t rows = std::max(keyLines.size(), textLines.size());
+            for (size_t r = 0; r < rows; ++r)
+            {
+                if (!g)
+                    continue;
+                if (r < keyLines.size())
+                    g->TextFit(kKeyX, y + static_cast<int>(r) * 10, kTextX - kKeyX - 4, keyLines[r], kBlue);
+                if (r < textLines.size())
+                    g->Text(kTextX, y + static_cast<int>(r) * 10, textLines[r], kBlack);
+            }
+            y += static_cast<int>(rows) * 10 + 5; // a five-pixel gap between entries
         }
         return y - 5;
     }
@@ -2410,6 +2422,25 @@ int MapWindowSelfTest()
     };
     auto same = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
 
+    std::printf("-- HELP window follows the selected language\n");
+    {
+        SetLanguage("en");
+        std::unique_ptr<Window> help = MakeWindow(kWinHelp);
+        const int english = help->h;
+        SetLanguage("es_ES");
+        help->UpdateLayout();
+        const int spanish = help->h;
+        SetLanguage("pt_BR");
+        help->UpdateLayout();
+        const int portuguese = help->h;
+        SetLanguage("en");
+        help->UpdateLayout();
+        check(help->kind == kWinHelp && english == 380, "English Help starts at its fitted height");
+        check(spanish == 420 && spanish > english, "Help grows when switched to Spanish while open");
+        check(portuguese == 410 && portuguese != spanish, "Help resizes when switched from Spanish to Portuguese");
+        check(help->h == english, "switching back to English restores the Help height");
+    }
+
     GameState state;
     MapView view;
     view.SetWorld(&state.world);
@@ -2581,6 +2612,27 @@ int MapWindowUiSelfTest()
         send(ui, SDL_MOUSEBUTTONUP, 150 + 90, 130 + 20);
     }
 
+    {
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&state, nullptr, &view);
+        std::printf("-- the tool panel reaches the bottom of the screen\n");
+        view.SetCamera(300, 300);
+        const float before = camera(view).first;
+        send(ui, SDL_MOUSEBUTTONDOWN, 5, 475);
+        send(ui, SDL_MOUSEBUTTONUP, 5, 475);
+        check(ui.ToolNamesOn() && same(camera(view).first, before),
+              "the bottom-left belongs to the tool panel, not the horizontal scrollbar");
+        send(ui, SDL_MOUSEBUTTONDOWN, 100, 475);
+        send(ui, SDL_MOUSEBUTTONUP, 100, 475);
+        check(!ui.ToolNamesOn() && same(camera(view).first, before),
+              "the expanded tool panel still owns the full bottom strip across its width");
+        view.SetCamera(300, 300);
+        send(ui, SDL_MOUSEBUTTONDOWN, 25, 475);
+        send(ui, SDL_MOUSEBUTTONUP, 25, 475);
+        check(camera(view).first < 300.0f, "the horizontal scrollbar starts immediately right of the tool panel");
+    }
+
     gfx.SetScale(2);
     {
         GameState scaledState;
@@ -2602,6 +2654,55 @@ int MapWindowUiSelfTest()
         send(ui, SDL_MOUSEMOTION, 360, 200);
         check(same(camera(scaledView).first, 80.0f) && same(camera(scaledView).second, 80.0f),
               "releasing at scale 2 also ends the drag");
+    }
+    gfx.SetScale(1);
+    {
+        GameState modeState;
+        MapView modeView;
+        modeView.SetWorld(&modeState.world);
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&modeState, nullptr, &modeView);
+        auto key = [&](SDL_Keycode k, Uint16 mod = 0) {
+            SDL_Event e{};
+            e.type = SDL_KEYDOWN;
+            e.key.keysym.sym = k;
+            e.key.keysym.mod = mod;
+            return ui.HandleEvent(e);
+        };
+        int clicks = 0;
+        ui.onSound = [&](const std::string& sound) {
+            if (sound == "click.voc")
+                ++clicks;
+        };
+        std::printf("-- build-mode keyboard shortcuts\n");
+        // Palette cell 2 is Paved Road (the second pair of tools); it supports all four modes.
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 110);
+        send(ui, SDL_MOUSEBUTTONUP, 12, 110);
+        check(ui.CurrentTool() == Tool::PavedRoad && ui.CurrentBuildMode() == BuildMode::Freeform,
+              "Paved Road is selected from the palette and starts in Freeform");
+        clicks = 0;
+        check(!key(SDLK_1) && !key(SDLK_2) && !key(SDLK_3) && !key(SDLK_4) && ui.CurrentBuildMode() == BuildMode::Freeform &&
+                  clicks == 0, "unmodified number keys are left for the game-speed controls and make no click sound");
+        check(key(SDLK_1, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Freeform &&
+                  key(SDLK_2, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Straight &&
+                  key(SDLK_3, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Outline &&
+                  key(SDLK_4, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Fill && clicks == 3,
+              "Shift+1..4 select their modes directly; only actual changes play the picker's click sound");
+        check(key(SDLK_4, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Fill && clicks == 3,
+              "pressing the already-active mode shortcut makes no sound");
+        clicks = 0;
+        check(!key(SDLK_m) && !key(SDLK_m, KMOD_SHIFT) && !key(SDLK_f) && !key(SDLK_s) && !key(SDLK_i) && !key(SDLK_o) &&
+                  ui.CurrentBuildMode() == BuildMode::Fill && clicks == 0,
+              "there are no cycle or letter-key shortcuts and they make no click sound");
+        check(!key(SDLK_2, static_cast<Uint16>(KMOD_SHIFT | KMOD_CTRL)) && ui.CurrentBuildMode() == BuildMode::Fill &&
+                  clicks == 0, "Shift+number with Ctrl or Alt is not a build-mode shortcut and makes no click sound");
+        // Palette cell 0 is Move, which has no alternate build modes.
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 62);
+        send(ui, SDL_MOUSEBUTTONUP, 12, 62);
+        clicks = 0;
+        check(!key(SDLK_4, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Fill && clicks == 0,
+              "mode shortcuts are ignored, without a click sound, when the selected tool does not support build modes");
     }
     gfx.SetScale(1);
     return failures ? 1 : 0;

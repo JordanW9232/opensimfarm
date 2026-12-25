@@ -2640,3 +2640,10 @@ msgstr "Tap highlight: build"
 #: src/ui/GameUi.cpp
 msgid "Cannot build here"
 msgstr "Cannot build here"
+#: src/ui/Windows.cpp
+msgid "Build modes"
+msgstr "Build modes"
+
+#: src/ui/Windows.cpp
+msgid "Shift+1/2/3/4 to switch build mode for the selected tool if it has any. Available for roads, fences, ditches, and trees. Freeform is the default behavior. For other modes, click and drag to place many tiles at once."
+msgstr "Shift+1/2/3/4 to switch build mode for the selected tool if it has any. Available for roads, fences, ditches, and trees. Freeform is the default behavior. For other modes, click and drag to place many tiles at once."

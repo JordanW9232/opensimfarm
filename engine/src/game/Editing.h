@@ -52,6 +52,10 @@ BuildPath PlanFillPreview(const GameState& s, int sx, int sy, int tx, int ty);
 // The perimeter of that rectangle in row-major order, with both corners and all four sides included. A rectangle
 // that is only one row or one column wide (including one tile) has every cell on its perimeter.
 BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty);
+// One flag per planned/previewed tile: true when that tile cannot be built now (wrong terrain, occupied, not owned,
+// town land...), skipping tiles that already hold the selected tool's own kind. An unaffordable route has no blocked
+// flags. The UI draws its obstacle X on every flagged tile of a failed preview.
+std::vector<bool> BuildShapeBlockedTiles(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param = 0);
 // True only when the route has at least one tile to place and every such tile can be built now and paid for.
 // Alternate modes check this before changing anything, so an area that cannot be completed in full builds nothing.
 bool CanBuildStraightPath(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param = 0,
