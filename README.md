@@ -28,7 +28,7 @@ Does OpenSimFarm use AI? *YES*. It's 2026, of course it does.
 
 ## Install
 Downloads: https://github.com/alissonkn/opensimfarm/releases/latest
-- **Windows**: `OpenSimFarm-VERSION-windows-x64-setup.exe` (no administrator rights needed), or the plain zip.
+- **Windows**: `OpenSimFarm-VERSION-windows-x64-setup.msi` (no administrator rights needed), or the plain zip.
 - **Linux**: `.rpm` (Fedora, openSUSE ...) and `.deb` (Debian 12+, Ubuntu 22.04+), or the plain `.tar.gz`.
 - **RecompLauncher**: installs and updates it, and sets it up from your copy of SimFarm.
 - **Browser**: https://alissonkn.github.io/opensimfarm/play/ — your SimFarm files are read locally, never uploaded.

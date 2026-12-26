@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <deque>
 #include <cmath>
@@ -91,7 +92,8 @@ public:
         if (_windows.empty())
             return false;
         const int k = _windows.back()->kind;
-        return k == kWinBuy || k == kWinSell || k == kWinSave || k == kWinLoad || k == kWinCrop || k == kWinFunds || k == kWinBank || k == kWinMarket;
+    return k == kWinBuy || k == kWinSell || k == kWinSave || k == kWinLoad || k == kWinCrop || k == kWinFunds || k == kWinBank ||
+           k == kWinField || k == kWinMarket;
     }
     // the left edge of the forecast box in the toolbar: the picture's place (304) in a 640 window, else as far right as
     // leaves room for the weather summary before the date / funds part
@@ -272,6 +274,7 @@ private:
     void DrawTitleBar(int x, int y, int w, const std::string& title, bool active, bool closeBox = true);
     void DrawStatus();
     bool FrameClick(int x, int y);       // the EDIT window's scroll arrows and bars
+    void ScrollbarDrag(int x, int y);    // a held scroll thumb follows the pointer
     int PopupCount() const { return _popup == 1 ? static_cast<int>(_plantList.size()) : _popup == 2 ? 4 : 0; }
     void DrawPalette();
     void IconBevel(int x, int y, bool pressed, int w = 24, int scale = 1);
@@ -300,6 +303,8 @@ private:
     void DrawZoomButtons();
     int _arrowDX = 0, _arrowDY = 0;   // a scroll arrow held down
     Uint32 _arrowNext = 0;
+    int _scrollDrag = 0;                      // the held scroll bar's thumb: 0 none, 1 vertical, 2 horizontal
+    int _scrollDragDX = 0, _scrollDragDY = 0; // pointer offset in the held thumb
     void DrawEventBox();
     void EventTimeout();
     void YearEvaluation();
@@ -405,6 +410,8 @@ private:
     int _rightX = 0, _rightY = 0;
     int _moveKind = 0, _moveIndex = 0, _moveFromX = 0, _moveFromY = 0;   // Move tool: the picked object               // 1 = crop list (PLANT), 2 = spray list
     bool _painting = false;
+    // Bulldozer drags prompt once per distinct field / occupied structure; reset at drag start and after an answer.
+    std::set<int> _dragPromptedFields, _dragPromptedStructures;
     // Examine: the card shown while the button is held
     int ExamineQuadrant(int x, int y) const;
     void OpenFieldSchedule(int field);
@@ -454,9 +461,27 @@ private:
     bool _historyOpen = false;
     bool _touchMode = false;
     int _historyTop = 0;
-    static constexpr int kHistoryRows = 16;
+    static constexpr int kHistoryRows = 16, kHistoryBar = 16;
     Rect HistoryButton() const { return { MapLeft(), kStatusY, 16, kStatusH }; }
     Rect HistoryBox() const { const Rect m = MapRect(); return { m.x + 16, kStatusY + kStatusH, m.w - 16, 10 * kHistoryRows + 6 }; }
+    Rect HistoryScrollbar() const
+    {
+        const Rect b = HistoryBox();
+        return { b.x + b.w - 1 - kHistoryBar, b.y + 1, kHistoryBar, b.h - 2 };
+    }
+    Rect HistoryUpArrow() const { const Rect r = HistoryScrollbar(); return { r.x, r.y, r.w, kHistoryBar }; }
+    Rect HistoryDownArrow() const { const Rect r = HistoryScrollbar(); return { r.x, r.y + r.h - kHistoryBar, r.w, kHistoryBar }; }
+    Rect HistoryTrack() const { const Rect r = HistoryScrollbar(); return { r.x, r.y + kHistoryBar, r.w, r.h - 2 * kHistoryBar }; }
+    int HistoryMaxTop() const { return std::max(0, static_cast<int>(_history.size()) - kHistoryRows); }
+    Rect HistoryThumb() const
+    {
+        const Rect t = HistoryTrack();
+        const int maxTop = HistoryMaxTop();
+        return { t.x, t.y + (maxTop > 0 ? (t.h - kHistoryBar) * std::clamp(_historyTop, 0, maxTop) / maxTop : 0), kHistoryBar, kHistoryBar };
+    }
+    void MoveHistoryThumb(int y, int offset);
+    bool _historyBarDrag = false;
+    int _historyBarDragDY = 0;
     void DrawHistory();
     int _cascade = 0;
 };

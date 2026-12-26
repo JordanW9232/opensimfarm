@@ -703,13 +703,29 @@ void GameUi::DrawHistory()
     _historyTop = std::clamp(_historyTop, 0, std::max(0, n - kHistoryRows));
     if (n == 0)
         _g.Text(b.x + 6, b.y + 4, Tr("No messages yet."), kBlack);
-    const int chars = std::max(0, (b.w - 12 - 96) / 8);
+    const Rect bar = HistoryScrollbar();
+    const int chars = std::max(0, (bar.x - (b.x + 102) - 6) / 8);
     for (int r = 0; r < kHistoryRows && _historyTop + r < n; ++r)
     {
         const auto& e = _history[static_cast<size_t>(n - 1 - _historyTop - r)];
         _g.Text(b.x + 6, b.y + 4 + 10 * r, e.first, kGrey);
         _g.Text(b.x + 102, b.y + 4 + 10 * r, e.second.substr(0, static_cast<size_t>(chars)), kBlack);
     }
+    // the original raised scroll bar, as in SELL
+    DrawRaisedScrollbar(_g, bar, HistoryThumb());
+}
+
+void GameUi::MoveHistoryThumb(int y, int offset)
+{
+    const int maxTop = HistoryMaxTop();
+    if (maxTop <= 0)
+        return;
+    const Rect track = HistoryTrack(), t = HistoryThumb();
+    const int travel = track.h - t.h;
+    if (travel <= 0)
+        return;
+    const int at = std::clamp(y - offset, track.y, track.y + travel);
+    _historyTop = static_cast<int>(std::lround(static_cast<double>(at - track.y) * maxTop / travel));
 }
 
 // the status row's text: the flight, a recent message, the pause notice or the chosen tool's help
@@ -921,15 +937,70 @@ bool GameUi::FrameClick(int x, int y)
     const int right = m.x + m.w, bottom = m.y + m.h;
     float vx, vy, vw, vh;
     _ctx.view->VisibleCells(vx, vy, vw, vh);
+    const int cells = _ctx.view->MapSize();
     int dx = 0, dy = 0;
     const int B = kScrollBar, A = kScrollArrow;
+    const int vTravel = bottom - 2 * A - m.y, hTravel = right - m.x - 3 * A;
+    const int vThumb = m.y + static_cast<int>(ThumbFraction(vy, vh, cells) * vTravel);
+    const int hThumb = m.x + A + static_cast<int>(ThumbFraction(vx, vw, cells) * hTravel);
+    // The arrow buttons at the ends of the bars step one cell and repeat while held. A click on the track
+    // between them moves the view straight away so that the thumb lands where the pointer is (as the original
+    // does), instead of paging a whole screen up or down. A press on the thumb, or on the track that just moved
+    // it, takes the pointer's place in the thumb; ScrollbarDrag then keeps it there while the button is held.
     if (x >= right && x < right + B && y >= kStatusY && y < bottom)
-        dy = y < m.y ? -1 : y >= bottom - A ? 1 : (y - m.y < ThumbFraction(vy, vh, _ctx.view->MapSize()) * (bottom - 2 * A - m.y) ? -static_cast<int>(vh) : static_cast<int>(vh));
+    {
+        if (y < m.y)
+            dy = -1;
+        else if (y >= bottom - A)
+            dy = 1;
+        else
+        {
+            const bool onThumb = y >= vThumb && y < vThumb + A;
+            if (!onThumb && vTravel > 0 && cells - vh > 0.01f)
+            {
+                const float frac = std::clamp(static_cast<float>(y - m.y) / static_cast<float>(vTravel), 0.0f, 1.0f);
+                _ctx.view->SetCamera(static_cast<int>(std::lround(vx * 16.0f)),
+                                     static_cast<int>(std::lround(frac * (static_cast<float>(cells) - vh) * 16.0f)));
+            }
+            float nx, ny, nw, nh;
+            _ctx.view->VisibleCells(nx, ny, nw, nh);
+            _scrollDragDY = y - (m.y + static_cast<int>(ThumbFraction(ny, nh, cells) * vTravel));
+            _scrollDrag = 1;
+            _scrollDragDX = 0;
+            _arrowDX = _arrowDY = 0;
+            Click();
+            return true;
+        }
+    }
     else if (y >= bottom && y < bottom + B && x >= m.x && x < right)
-        dx = x < A ? -1 : x >= right - A ? 1 : (x - A < ThumbFraction(vx, vw, _ctx.view->MapSize()) * (right - 3 * A) ? -static_cast<int>(vw) : static_cast<int>(vw));
+    {
+        if (x < m.x + A)
+            dx = -1;
+        else if (x >= right - A)
+            dx = 1;
+        else
+        {
+            const bool onThumb = x >= hThumb && x < hThumb + A;
+            if (!onThumb && hTravel > 0 && cells - vw > 0.01f)
+            {
+                const float frac = std::clamp(static_cast<float>(x - (m.x + A)) / static_cast<float>(hTravel), 0.0f, 1.0f);
+                _ctx.view->SetCamera(static_cast<int>(std::lround(frac * (static_cast<float>(cells) - vw) * 16.0f)),
+                                     static_cast<int>(std::lround(vy * 16.0f)));
+            }
+            float nx, ny, nw, nh;
+            _ctx.view->VisibleCells(nx, ny, nw, nh);
+            _scrollDragDX = x - (m.x + A + static_cast<int>(ThumbFraction(nx, nw, cells) * hTravel));
+            _scrollDrag = 2;
+            _scrollDragDY = 0;
+            _arrowDX = _arrowDY = 0;
+            Click();
+            return true;
+        }
+    }
     else
         return false;
-    _ctx.view->SetTopLeft(static_cast<int>(vx) + dx, static_cast<int>(vy) + dy);
+    _scrollDrag = 0;
+    _ctx.view->ScrollByCells(dx, dy);
     if (std::abs(dx) == 1 || std::abs(dy) == 1)
     {
         // an arrow: keeps scrolling while the button is held
@@ -939,6 +1010,42 @@ bool GameUi::FrameClick(int x, int y)
     }
     Click();
     return true;
+}
+
+void GameUi::ScrollbarDrag(int x, int y)
+{
+    if (!_ctx.view)
+        return;
+    const Rect m = MapRect();
+    const int right = m.x + m.w, bottom = m.y + m.h;
+    const int A = kScrollArrow;
+    float vx, vy, vw, vh;
+    _ctx.view->VisibleCells(vx, vy, vw, vh);
+    const int cells = _ctx.view->MapSize();
+    if (_scrollDrag == 1)
+    {
+        const int travel = bottom - 2 * A - m.y;
+        const float range = static_cast<float>(cells) - vh;
+        if (travel <= 0 || range <= 0.01f)
+            return;
+        const float top = std::clamp(static_cast<float>(y - _scrollDragDY), static_cast<float>(m.y),
+                                     static_cast<float>(m.y + travel));
+        const float frac = (top - static_cast<float>(m.y)) / static_cast<float>(travel);
+        _ctx.view->SetCamera(static_cast<int>(std::lround(vx * 16.0f)),
+                             static_cast<int>(std::lround(frac * range * 16.0f)));
+    }
+    else if (_scrollDrag == 2)
+    {
+        const int travel = right - m.x - 3 * A, trackLeft = m.x + A;
+        const float range = static_cast<float>(cells) - vw;
+        if (travel <= 0 || range <= 0.01f)
+            return;
+        const float left = std::clamp(static_cast<float>(x - _scrollDragDX), static_cast<float>(trackLeft),
+                                      static_cast<float>(trackLeft + travel));
+        const float frac = (left - trackLeft) / static_cast<float>(travel);
+        _ctx.view->SetCamera(static_cast<int>(std::lround(frac * range * 16.0f)),
+                             static_cast<int>(std::lround(vy * 16.0f)));
+    }
 }
 
 void GameUi::ArrowRepeat()
@@ -954,9 +1061,7 @@ void GameUi::ArrowRepeat()
     if (static_cast<int32_t>(now - _arrowNext) < 0)
         return;
     _arrowNext = now + 40;
-    float vx, vy, vw, vh;
-    _ctx.view->VisibleCells(vx, vy, vw, vh);
-    _ctx.view->SetTopLeft(static_cast<int>(vx) + _arrowDX, static_cast<int>(vy) + _arrowDY);
+    _ctx.view->ScrollByCells(_arrowDX, _arrowDY);
 }
 
 // ---------------------------------------------------------------- EDIT palette
@@ -1552,21 +1657,47 @@ void GameUi::UseTool(int px, int py, bool first, int cellX, int cellY)
     }
     // walk cell by cell from the previous cell so fast drags leave no gaps
     int x = first ? cx : _lastCellX, y = first ? cy : _lastCellY;
+    // A fast drag can jump across several cells in one event, and UseTool visits each intermediate cell.
+    // Since a field or structure spans many cells, track already-prompted targets to avoid repeated confirmation.
+    if (_tool == Tool::Bulldoze && first)
+    {
+        _dragPromptedFields.clear();
+        _dragPromptedStructures.clear();
+    }
     std::string message, sound;
     while (true)
     {
         if (first || x != _lastCellX || y != _lastCellY)
         {
-            // (a touch screen's build keeps the cells it changed, for its UNDO)
-            const MapCell before = _ctx.state->world.At(x, y);
-            const EditResult r = ApplyTool(*_ctx.state, *_ctx.sim, _tool, x, y, _toolParam);
-            const MapCell& after = _ctx.state->world.At(x, y);
-            if (TouchUi() && LineTool() && (before.base != after.base || before.overlay != after.overlay))
-                _buildTrail.push_back({ x, y });
-            if (!r.message.empty())
-                message = r.message;
-            if (!r.sound.empty())
-                sound = r.sound;
+            int field = 0, structure = 0;
+            bool repeatTarget = false;
+            if (_tool == Tool::Bulldoze)
+            {
+                field = _ctx.sim->FieldIndexAt(x, y);
+                repeatTarget = field && _dragPromptedFields.count(field);
+                if (!repeatTarget)
+                {
+                    structure = _ctx.sim->StructureAt(x, y);
+                    repeatTarget = structure && _dragPromptedStructures.count(structure);
+                }
+            }
+            if (!repeatTarget)
+            {
+                // (a touch screen's build keeps the cells it changed, for its UNDO)
+                const MapCell before = _ctx.state->world.At(x, y);
+                const EditResult r = ApplyTool(*_ctx.state, *_ctx.sim, _tool, x, y, _toolParam);
+                const MapCell& after = _ctx.state->world.At(x, y);
+                if (r.ok && field)
+                    _dragPromptedFields.insert(field);
+                if (r.ok && structure)
+                    _dragPromptedStructures.insert(structure);
+                if (TouchUi() && LineTool() && (before.base != after.base || before.overlay != after.overlay))
+                    _buildTrail.push_back({ x, y });
+                if (!r.message.empty())
+                    message = r.message;
+                if (!r.sound.empty())
+                    sound = r.sound;
+            }
         }
         if (x == cx && y == cy)
             break;
@@ -1945,11 +2076,11 @@ void GameUi::ShowEvent(const GameEvent& e)
     if (_messagesOn || e.always || kPictureVariant.count(e.id) || e.id == kTownVoteEvent || (e.id <= -63 && e.id >= -66)) // contest results come regardless
     {
         _events.push_back(e);
-        // A modal box takes over the pointer. The mouse-up that started it, or a later release while the box is up,
-        // may never reach the map handlers, so end any held map gesture here instead of leaving it stale.
+        // A modal takes over the pointer. The mouse-up that opened it, or a later release while the box is up, may
+        // never reach the map handlers, so end every held map gesture here instead of leaving it active behind it.
         _painting = false;
         _plantDrag = false;
-        _panelHeld = -1;
+        _panelHeld = -1; // a dialog takes the release event, so a held panel arrow must stop repeating
         _drag = nullptr;
         _rightDown = false;
         if (_shapeDrag)
@@ -2023,7 +2154,14 @@ void GameUi::EventTimeout()
         if (!ev.faces.empty())
             UiAnswer(ev, ev.timeoutButton); // the quit box left alone leaves the program, as the original does
         else if (ev.question && _ctx.sim)
+        {
             _ctx.sim->Answer(ev.id, false);
+            if (ev.id == kBulldozeFieldEvent || ev.id == kBulldozeStructureEvent)
+            {
+                _dragPromptedFields.clear();
+                _dragPromptedStructures.clear(); // a declined (or timed-out) Bulldozer target may be tried again
+            }
+        }
     }
 }
 
@@ -2296,7 +2434,9 @@ void GameUi::UpdateCursor()
     }
     int mx, my;
     MouseState(&mx, &my);
-    const bool overMap = _events.empty() && OverMap(mx / scale, my / scale) && !WindowAt(mx / scale, my / scale) && !(_popup && PopupBox().Contains(mx / scale, my / scale)) && !MapControlAt(mx / scale, my / scale);
+    const bool overHistory = _historyOpen && HistoryBox().Contains(mx / scale, my / scale);
+    const bool overMap = _events.empty() && !overHistory && OverMap(mx / scale, my / scale) && !WindowAt(mx / scale, my / scale) &&
+                         !(_popup && PopupBox().Contains(mx / scale, my / scale)) && !MapControlAt(mx / scale, my / scale);
     int want = -1;
     if (overMap)
         switch (_tool)
@@ -2341,7 +2481,8 @@ void GameUi::AutoScroll()
     // an edge keeps it there; a window lets it leave, so a pointer that left the focused window through an edge
     // counts as held on that edge until it comes back. The original steps once per pass of its main loop, so its
     // pace follows the machine; the engine takes a step every 50 ms (40 cells a second) whatever the frame rate
-    if (!_ctx.state || !_ctx.view || !_ctx.state->scalars["opt_autoscroll"] || _openMenu >= 0 || _drag || !_events.empty() || _touchMode || _phone)
+    if (!_ctx.state || !_ctx.view || !_ctx.state->scalars["opt_autoscroll"] || _openMenu >= 0 || _drag || _scrollDrag ||
+        !_events.empty() || _touchMode || _phone)
     {
         _autoNext = 0;
         return;
@@ -2382,9 +2523,7 @@ void GameUi::AutoScroll()
     if (_autoNext != 0 && static_cast<int32_t>(now - _autoNext) < 0)
         return;
     _autoNext = now + 50;
-    float x0, y0, w, h;
-    _ctx.view->VisibleCells(x0, y0, w, h);
-    _ctx.view->SetTopLeft(static_cast<int>(x0) + dx, static_cast<int>(y0) + dy);
+    _ctx.view->ScrollByCells(dx, dy);
 }
 
 void GameUi::DrawPuffs()
@@ -3075,7 +3214,7 @@ void GameUi::ArrowStep(int dir)
 void GameUi::PanelRepeat()
 {
     // a held arrow: on after 0.4 s, then every 0.15 s
-    if (_panelHeld < 0)
+    if (_panelHeld < 0 || !_events.empty())
         return;
     const uint32_t now = SDL_GetTicks();
     if (static_cast<int32_t>(now - _panelNext) < 0)
@@ -3366,7 +3505,14 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
             _eventShown = 0;
             Click();
             if (ev.question && _ctx.sim)
+            {
                 _ctx.sim->Answer(ev.id, yes);
+                if (ev.id == kBulldozeFieldEvent || ev.id == kBulldozeStructureEvent)
+                {
+                    _dragPromptedFields.clear();
+                    _dragPromptedStructures.clear(); // an answer ends this prompt's per-drag deduplication
+                }
+            }
         }
         return e.type != SDL_QUIT && e.type != SDL_WINDOWEVENT;
     }
@@ -3442,16 +3588,36 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         if (!_phone && (_historyOpen || HistoryButton().Contains(x, y)))
         {
-            // the message list: the button opens / closes it; any other click closes it (a click inside is used up)
+            if (_historyOpen && HistoryScrollbar().Contains(x, y))
+            {
+                // the bar's arrows step one message; the track jumps there and its thumb can be dragged
+                if (HistoryUpArrow().Contains(x, y))
+                    _historyTop = std::max(0, _historyTop - 1);
+                else if (HistoryDownArrow().Contains(x, y))
+                    _historyTop = std::min(HistoryMaxTop(), _historyTop + 1);
+                else if (HistoryMaxTop() > 0)
+                {
+                    if (!HistoryThumb().Contains(x, y))
+                        MoveHistoryThumb(y, 0);
+                    _historyBarDragDY = y - HistoryThumb().y;
+                    _historyBarDrag = true;
+                }
+                return true;
+            }
+            if (_historyOpen && HistoryBox().Contains(x, y))
+                return true; // a click inside the message list keeps it open (the button or a click outside closes it)
+            // the message list: the button opens / closes it; a click outside it closes it
             const bool inside = HistoryButton().Contains(x, y) || HistoryBox().Contains(x, y);
             if (!_historyOpen)
             {
                 _historyOpen = true;
                 _historyTop = 0;
+                _historyBarDrag = false;
                 Click();
                 return true;
             }
             _historyOpen = false;
+            _historyBarDrag = false;
             if (inside)
                 return true;
         }
@@ -3655,6 +3821,11 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         if (e.button.button != SDL_BUTTON_LEFT)
             return false;
+        if (_historyBarDrag)
+        {
+            _historyBarDrag = false;
+            return true;
+        }
         if (!_windows.empty())
         {
             Window* w = _windows.back().get();
@@ -3665,6 +3836,11 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         {
             _panelHeld = -1; // a panel arrow or the plant mark let go
             _plantDrag = false;
+            return true;
+        }
+        if (_scrollDrag)
+        {
+            _scrollDrag = 0; // the held scroll thumb is let go
             return true;
         }
         if (_drag)
@@ -3727,6 +3903,16 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
             if (!_ctx.view->CellAt(e.motion.x, e.motion.y, cx, cy))
                 cx = cy = -1;
             _ctx.sim->Herds().SetPointer(cx, cy);
+        }
+        if (_historyBarDrag)
+        {
+            MoveHistoryThumb(y, _historyBarDragDY);
+            return true;
+        }
+        if (_scrollDrag && _ctx.view)
+        {
+            ScrollbarDrag(x, y);
+            return true;
         }
         if (!_windows.empty())
         {
@@ -3805,7 +3991,7 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         MouseState(&mx, &my);
         if (_historyOpen && HistoryBox().Contains(mx / s, my / s))
         {
-            _historyTop = std::max(0, _historyTop - 3 * e.wheel.y);
+            _historyTop = std::clamp(_historyTop - 3 * e.wheel.y, 0, HistoryMaxTop());
             return true;
         }
         if (_openMenu < 0)
@@ -3817,11 +4003,13 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         if (_historyOpen)
         {
             const SDL_Keycode k = e.key.keysym.sym;
-            if (k == SDLK_ESCAPE) { _historyOpen = false; return true; }
+            if (k == SDLK_ESCAPE) { _historyOpen = false; _historyBarDrag = false; return true; }
             if (k == SDLK_UP) { _historyTop = std::max(0, _historyTop - 1); return true; }
-            if (k == SDLK_DOWN) { _historyTop++; return true; }
+            if (k == SDLK_DOWN) { _historyTop = std::min(HistoryMaxTop(), _historyTop + 1); return true; }
             if (k == SDLK_PAGEUP) { _historyTop = std::max(0, _historyTop - kHistoryRows); return true; }
-            if (k == SDLK_PAGEDOWN) { _historyTop += kHistoryRows; return true; }
+            if (k == SDLK_PAGEDOWN) { _historyTop = std::min(HistoryMaxTop(), _historyTop + kHistoryRows); return true; }
+            if (k == SDLK_HOME) { _historyTop = 0; return true; }
+            if (k == SDLK_END) { _historyTop = HistoryMaxTop(); return true; }
         }
         if (e.key.keysym.sym == SDLK_ESCAPE)
         {

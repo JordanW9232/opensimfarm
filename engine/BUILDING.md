@@ -41,16 +41,22 @@ cmake --build build-win
 `packaging/recomplauncher.json`, which tells RecompLauncher how to set the game up and start it. The version is the `project(OpenSimFarm VERSION ...)` number in
 `engine/CMakeLists.txt`.
 
+The Windows installer is the MSI `OpenSimFarm-VERSION-windows-x64-setup.msi`, built from
+`packaging/windows/opensimfarm.wxs` with `wixl` from `msitools`.
+
 1. Tools, once. Fedora:
    ```
-   sudo dnf install cmake gcc-c++ make rpm-build binutils 7zip mingw32-nsis sdl2-compat-devel python3-pillow python3-pip
+   sudo dnf install cmake gcc-c++ make rpm-build binutils 7zip msitools sdl2-compat-devel python3-pillow python3-pip
    python3 -m pip install --user ziglang
    ```
    Debian 12+ / Ubuntu 22.04+:
    ```
-   sudo apt install cmake g++ make rpm binutils p7zip-full nsis libsdl2-dev python3-pil python3-pip
+   sudo apt install cmake g++ make rpm binutils p7zip-full msitools libsdl2-dev python3-pil python3-pip
    python3 -m pip install --user --break-system-packages ziglang     # Ubuntu 22.04: without --break-system-packages
    ```
+   Without root, unpack the packages instead and point the script at them. `msitools` supplies `wixl`, `msibuild`
+   and `msiinfo`; alternatively unpack it with its `libmsi`/`libgcab` libraries and set
+   `MSITOOLS_ROOT=<folder holding usr/bin/wixl, usr/share/wixl-* and usr/lib64>`.
 2. SDL2 for Windows, once (it is built into `opensimfarm.exe`):
    ```
    mkdir -p ~/tools/sdl2-mingw && cd ~/tools/sdl2-mingw
@@ -58,8 +64,8 @@ cmake --build build-win
    tar xzf SDL2-devel-2.30.9-mingw.tar.gz      # the script looks here; elsewhere: SDL2_MINGW=<.../x86_64-w64-mingw32>
    ```
 3. Build: `cd engine && tools/package.sh`. It checks the tools first and names anything missing. Other settings:
-   `NSIS_ROOT`, `SDL2_ROOT` (unpacked tools instead of installed ones), `BUILD_WIN`, `BUILD_PKG` (build folders),
-   `MAINTAINER` (for the deb).
+   `MSITOOLS_ROOT`, `SDL2_ROOT` (unpacked tools instead of installed ones), `BUILD_WIN`, `BUILD_PKG` (build folders),
+   `MAINTAINER` (for the deb). `WIXL_EXTDIR` and `WIXL_WXIDIR` override the wixl UI extension folders if needed.
 4. Check (optional, with podman or docker): install the package in a clean system and run a test there.
    ```
    cd engine/dist
@@ -67,7 +73,30 @@ cmake --build build-win
      'apt-get update -qq && apt-get install -y -qq /pkg/opensimfarm_*_amd64.deb >/dev/null &&
       SDL_VIDEODRIVER=dummy opensimfarm --selftest /game | tail -1'
    ```
-   (add `--security-opt label=disable` on SELinux systems; for the rpm use the `fedora` image and `dnf install -y`).
+   (add `--security-opt label=disable` on SELinux systems; for the rpm use the `fedora` image and `dnf install -y`;
+   test the Windows MSI on Windows itself.)
+
+#### How the MSI is built
+`tools/package.sh windows` stages `opensimfarm.exe`, `README.md`, `LICENSE.txt`, `FONT-LICENSE.txt`,
+`opensimfarm.ico` and `recomplauncher.json` in `engine/dist/.work/win/`, then runs the equivalent of:
+```
+cd engine
+WIXL_PREFIX=$(cd "$(dirname "$(command -v wixl)")/.." && pwd)
+WIXL_SHARE=$(find "$WIXL_PREFIX/share" -maxdepth 1 -type d -name 'wixl-*' | sort | tail -1)
+wixl -a x64 --extdir "$WIXL_SHARE/ext" --wxidir "$WIXL_SHARE/include" --ext ui \
+  -D Version=VERSION -D StageDir="$PWD/dist/.work/win" \
+  -D LicenseRtf="$PWD/packaging/windows/License.rtf" \
+  -o dist/OpenSimFarm-VERSION-windows-x64-setup.msi packaging/windows/opensimfarm.wxs
+python3 packaging/windows/fix-wixl-control-next.py dist/OpenSimFarm-VERSION-windows-x64-setup.msi
+```
+`fix-wixl-control-next.py` is required with `wixl`: it leaves `PathEdit`, `DirectoryCombo` and `DirectoryList`
+controls out of the dialog `Control_Next` loops, and Windows Installer rejects those dialogs with error 2834 when
+**Change...** is clicked. It completes the loops for the folder dialogs after wixl writes the MSI. The WXS schedules
+`RemoveExistingProducts` after `InstallFinalize` itself (wixl's default sequencing triggers error 2613 on Windows).
+The SimFarm folder page uses a plain `Edit` control for `GAMEDIR`; its deferred `RememberGameDir` custom action runs
+the installed `opensimfarm.exe --prepare` after `InstallFiles` and needs no extracted helper executable. The
+destination-folder browser sets the parent `ProgramsFolder`, so the selected location always gets an `OpenSimFarm`
+subfolder. The installed files, shortcuts and remembered game folder should be checked on Windows before a release.
 
 ### The browser version (online play)
 The same engine compiled to WebAssembly with Emscripten. The page is `site/play/` (`index.html`, `play.js`,
