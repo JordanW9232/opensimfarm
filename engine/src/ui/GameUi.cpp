@@ -1528,6 +1528,19 @@ bool GameUi::MapPress(int cx, int cy)
     return true;
 }
 
+bool GameUi::MapControlAt(int x, int y) const
+{
+    if (OpenMenuBox().Contains(x, y) || (_historyOpen && HistoryBox().Contains(x, y)) || (_popup && PopupBox().Contains(x, y)))
+        return true;
+    if (_phone)
+        return false; // no zoom buttons there, and a finger may drag the tool on under the panels
+    for (int k = 0; k < 3; ++k)
+        if (ZoomButton(k).Contains(x, y))
+            return true;
+    return (_ctx.sim && _ctx.sim->Plane().Flying() && FlightPanel().Contains(x, y)) || (_plantPending && PlantPanel().Contains(x, y)) ||
+           (_buildActive && BuildPanel().Contains(x, y)) || (!_events.empty() && EventBox().Contains(x, y));
+}
+
 void GameUi::DrawCursor()
 {
     if (!_ctx.view || _tool == Tool::None || _tool == Tool::Move || _tool == Tool::Examine)
@@ -1537,7 +1550,7 @@ void GameUi::DrawCursor()
     int mx, my;
     MouseState(&mx, &my);
     const int s = _g.Scale();
-    if (!OverMap(mx / s, my / s) || WindowAt(mx / s, my / s) || (_popup && PopupBox().Contains(mx / s, my / s)))
+    if (!OverMap(mx / s, my / s) || WindowAt(mx / s, my / s) || MapControlAt(mx / s, my / s))
         return;
     int cx, cy;
     if (!_ctx.view->CellAt(mx, my, cx, cy))
@@ -1957,23 +1970,25 @@ void GameUi::UpdateCursor()
     }
     int mx, my;
     MouseState(&mx, &my);
-    const bool overHistory = _historyOpen && HistoryBox().Contains(mx / scale, my / scale);
-    const bool overMap = _events.empty() && !overHistory && OverMap(mx / scale, my / scale) && !WindowAt(mx / scale, my / scale) &&
-                         !(_popup && PopupBox().Contains(mx / scale, my / scale));
-    int want = -1;
-    if (overMap)
-        switch (_tool)
-        {
-        case Tool::Move: want = _moveKind ? 1 : 0; break; // empty hand: cursor 0, holding: 1 (seen live, user finding F31)
-        case Tool::Examine: want = 2; break;
-        case Tool::Place: want = 4; break;
-        case Tool::Spray: want = 5; break;
-        default: break;
-        }
+    const int want = MapCursorAt(mx / scale, my / scale);
     if (want != _shownCursor)
     {
         SDL_SetCursor(want >= 0 && _cursors[want] ? _cursors[want] : _arrow);
         _shownCursor = want;
+    }
+}
+
+int GameUi::MapCursorAt(int x, int y)
+{
+    if (!_events.empty() || !OverMap(x, y) || WindowAt(x, y) || MapControlAt(x, y))
+        return -1;
+    switch (_tool)
+    {
+    case Tool::Move: return _moveKind ? 1 : 0; // empty hand: cursor 0, holding: 1 (seen live, user finding F31)
+    case Tool::Examine: return 2;
+    case Tool::Place: return 4;
+    case Tool::Spray: return 5;
+    default: return -1;
     }
 }
 
@@ -3184,7 +3199,7 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         if (_plantDrag && _ctx.view)
         {
             int cx, cy;
-            if (_ctx.view->CellAt(e.motion.x, e.motion.y, cx, cy))
+            if (!MapControlAt(x, y) && _ctx.view->CellAt(e.motion.x, e.motion.y, cx, cy))
             {
                 const int n = _ctx.view->MapSize();
                 _plantX = std::clamp(cx - _plantDragDX, 0, n - 1);
@@ -3194,7 +3209,8 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         if (_painting)
         {
-            UseTool(e.motion.x, e.motion.y, false);
+            if (!MapControlAt(x, y))
+                UseTool(e.motion.x, e.motion.y, false);
             if (_buildActive)
             {
                 _buildX = _lastCellX; // the arrows go on from where the finger is

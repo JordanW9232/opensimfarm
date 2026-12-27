@@ -101,6 +101,10 @@ public:
     void SetMessagesOn(bool on) { _messagesOn = on; }
     bool ToolNamesOn() const { return _toolNames; }
     void SetToolNamesOn(bool on) { _toolNames = on; }
+    Rect OpenMenuBox() const { return _openMenu >= 0 ? MenuBox(_openMenu) : Rect{ 0, 0, 0, 0 }; } // the dropped-down menu
+    Tool CurrentTool() const { return _tool; }
+    Rect ZoomButtonBox(int k) const { return ZoomButton(k); }
+    int MapCursorAt(int x, int y); // the tool's own mouse cursor at this place, -1 = the arrow
     bool Modal() const { return !_events.empty(); } // an event box stops the clock
     // touch screens: whether a touch at (x, y) (window pixels after the mouse conversion) lands on the free farm map,
     // to be read as map gestures (pan, pinch, tap, long press) rather than as a mouse; touch mode also stops the edge
@@ -350,6 +354,7 @@ private:
     void ArrowStep(int dir);
     void PanelRepeat();
     void DrawPlantConfirm();
+    bool MapControlAt(int x, int y) const; // a menu, list, button or panel on the farm: it takes the pointer, not the tile under it
     bool PlantConfirmClick(int x, int y); // interface units
     Tool _tool = Tool::Examine;
     Uint32 _autoNext = 0;  // the next AutoScroll step
