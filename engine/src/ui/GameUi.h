@@ -227,7 +227,7 @@ private:
     // EDIT palette
     // One column of 24x24 icons in groups of two split by a line (the tools cut from the original's two-column
     // picture; PLANT and SPRAY drawn by the engine), the names beside them as an option. Cells 0..11 are the
-    // tools, 12 PLANT, 13 SPRAY, 15 the >> / << button right below them that shows or hides the names.
+    // tools, 12 PLANT, 13 SPRAY, 15 the >> / << button at the panel's foot that shows or hides the names.
     static constexpr int kPaletteX = 0;
     int PaletteW() const { return _toolNames ? 102 : 24; } // names in the small bold capitals (user findings Q15, Q22)
     Rect PaletteCell(int i) const;

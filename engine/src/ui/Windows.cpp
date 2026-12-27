@@ -2843,6 +2843,27 @@ int MapWindowUiSelfTest()
         send(ui, SDL_MOUSEBUTTONUP, 150 + 90, 130 + 20);
     }
 
+    {
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&state, nullptr, &view);
+        std::printf("-- the tool panel reaches the bottom of the screen\n");
+        view.SetCamera(300, 300);
+        const float before = camera(view).first;
+        send(ui, SDL_MOUSEBUTTONDOWN, 5, 475);
+        send(ui, SDL_MOUSEBUTTONUP, 5, 475);
+        check(ui.ToolNamesOn() && same(camera(view).first, before),
+              "the bottom-left belongs to the tool panel, not the horizontal scrollbar");
+        send(ui, SDL_MOUSEBUTTONDOWN, 100, 475);
+        send(ui, SDL_MOUSEBUTTONUP, 100, 475);
+        check(!ui.ToolNamesOn() && same(camera(view).first, before),
+              "the expanded tool panel still owns the full bottom strip across its width");
+        view.SetCamera(300, 300);
+        send(ui, SDL_MOUSEBUTTONDOWN, 25, 475);
+        send(ui, SDL_MOUSEBUTTONUP, 25, 475);
+        check(camera(view).first < 300.0f, "the horizontal scrollbar starts immediately right of the tool panel");
+    }
+
     gfx.SetScale(2);
     {
         GameState scaledState;

@@ -808,7 +808,7 @@ void GameUi::DrawEditFrame()
     const Rect m = MapRect();
     const int right = m.x + m.w, bottom = m.y + m.h;   // 624, 464 at 640x480
     // palette column and status row
-    _g.Fill(kPaletteX, kPalTop, PaletteW(), bottom - kPalTop, kLightGrey);
+    _g.Fill(kPaletteX, kPalTop, PaletteW(), _h - kPalTop, kLightGrey); // the column reaches the screen's bottom edge
     _g.Fill(MapLeft(), kStatusY, right - MapLeft(), kStatusH, kLightGrey);
     _g.Frame(MapLeft() + 16, kStatusY, right - MapLeft() - 16, kStatusH, kBlack);
     // a bevelled button with a black arrow (shaft and head), as on the original's scroll buttons; the head is as
@@ -852,19 +852,19 @@ void GameUi::DrawEditFrame()
     const int B = kScrollBar, A = kScrollArrow;
     // checkered tracks: light grey with every other pixel dark
     _g.Fill(right, m.y, B, bottom - A - m.y, kLightGrey);
-    _g.Fill(A, bottom, right - 2 * A, B, kLightGrey);
+    _g.Fill(m.x + A, bottom, right - m.x - 2 * A, B, kLightGrey); // only under the map, flush with the palette
     for (int y = m.y; y < bottom - A; ++y)
         for (int x = right + (y & 1); x < right + B; x += 2)
             _g.Fill(x, y, 1, 1, kDarkGrey);
     for (int y = bottom; y < bottom + B; ++y)
-        for (int x = A + (y & 1); x < right - A; x += 2)
+        for (int x = m.x + A + (y & 1); x < right - A; x += 2)
             _g.Fill(x, y, 1, 1, kDarkGrey);
-    const int vTrack = bottom - A - m.y, hTrack = right - 2 * A;
+    const int vTrack = bottom - A - m.y, hTrack = right - m.x - 2 * A;
     _g.Fill(right + 1, m.y + static_cast<int>(ThumbFraction(vy, vh, cells) * (vTrack - A)), B - 2, A, kWhite);
-    _g.Fill(A + static_cast<int>(ThumbFraction(vx, vw, cells) * (hTrack - A)), bottom + 1, A, B - 2, kWhite);
+    _g.Fill(m.x + A + static_cast<int>(ThumbFraction(vx, vw, cells) * (hTrack - A)), bottom + 1, A, B - 2, kWhite);
     button(right, kStatusY, B, 14, 0);
     button(right, bottom - A, B, A, 2);
-    button(0, bottom, A, B, 3);
+    button(m.x, bottom, A, B, 3);
     button(right - A, bottom, A, B, 1);
     _g.Fill(right, bottom, B, B, kLightGrey);
     _g.Bevel(right, bottom, B, B, true);
@@ -890,9 +890,9 @@ bool GameUi::FrameClick(int x, int y)
     const int cells = _ctx.view->MapSize();
     int dx = 0, dy = 0;
     const int B = kScrollBar, A = kScrollArrow;
-    const int vTravel = bottom - 2 * A - m.y, hTravel = right - 3 * A;
+    const int vTravel = bottom - 2 * A - m.y, hTravel = right - m.x - 3 * A;
     const int vThumb = m.y + static_cast<int>(ThumbFraction(vy, vh, cells) * vTravel);
-    const int hThumb = A + static_cast<int>(ThumbFraction(vx, vw, cells) * hTravel);
+    const int hThumb = m.x + A + static_cast<int>(ThumbFraction(vx, vw, cells) * hTravel);
     // The arrow buttons at the ends of the bars step one cell and repeat while held. A click on the track
     // between them moves the view straight away so that the thumb lands where the pointer is (as the original
     // does), instead of paging a whole screen up or down. A press on the thumb, or on the track that just moved
@@ -922,9 +922,9 @@ bool GameUi::FrameClick(int x, int y)
             return true;
         }
     }
-    else if (y >= bottom && y < bottom + B && x >= 0 && x < right)
+    else if (y >= bottom && y < bottom + B && x >= m.x && x < right)
     {
-        if (x < A)
+        if (x < m.x + A)
             dx = -1;
         else if (x >= right - A)
             dx = 1;
@@ -933,13 +933,13 @@ bool GameUi::FrameClick(int x, int y)
             const bool onThumb = x >= hThumb && x < hThumb + A;
             if (!onThumb && hTravel > 0 && cells - vw > 0.01f)
             {
-                const float frac = std::clamp(static_cast<float>(x - A) / static_cast<float>(hTravel), 0.0f, 1.0f);
+                const float frac = std::clamp(static_cast<float>(x - (m.x + A)) / static_cast<float>(hTravel), 0.0f, 1.0f);
                 _ctx.view->SetCamera(static_cast<int>(std::lround(frac * (static_cast<float>(cells) - vw) * 16.0f)),
                                      static_cast<int>(std::lround(vy * 16.0f)));
             }
             float nx, ny, nw, nh;
             _ctx.view->VisibleCells(nx, ny, nw, nh);
-            _scrollDragDX = x - (A + static_cast<int>(ThumbFraction(nx, nw, cells) * hTravel));
+            _scrollDragDX = x - (m.x + A + static_cast<int>(ThumbFraction(nx, nw, cells) * hTravel));
             _scrollDrag = 2;
             _scrollDragDY = 0;
             _arrowDX = _arrowDY = 0;
@@ -986,13 +986,13 @@ void GameUi::ScrollbarDrag(int x, int y)
     }
     else if (_scrollDrag == 2)
     {
-        const int travel = right - 3 * A;
+        const int travel = right - m.x - 3 * A, trackLeft = m.x + A;
         const float range = static_cast<float>(cells) - vw;
         if (travel <= 0 || range <= 0.01f)
             return;
-        const float left = std::clamp(static_cast<float>(x - _scrollDragDX), static_cast<float>(A),
-                                      static_cast<float>(A + travel));
-        const float frac = (left - A) / static_cast<float>(travel);
+        const float left = std::clamp(static_cast<float>(x - _scrollDragDX), static_cast<float>(trackLeft),
+                                      static_cast<float>(trackLeft + travel));
+        const float frac = (left - trackLeft) / static_cast<float>(travel);
         _ctx.view->SetCamera(static_cast<int>(std::lround(frac * range * 16.0f)),
                              static_cast<int>(std::lround(vy * 16.0f)));
     }
@@ -1029,13 +1029,12 @@ const char* const kButtonNames[2] = { N_("Plant"), N_("Spray") };
 // the palette in groups (separated by a line): move/examine, roads, fences, water, livestock, trees/bulldoze, crops
 static bool GroupStart(int i) { return i > 0 && i % 2 == 0; }
 static constexpr int kToggleH = 16;
-static constexpr int kToggleGap = 6; // space between SPRAY and the >> / << button (user finding Q19)
 
 Rect GameUi::PaletteCell(int i) const
 {
-    // one 24-pixel line per item: the 12 tools, PLANT, SPRAY; then the >> / << button
+    // one 24-pixel line per item: the 12 tools, PLANT, SPRAY; the >> / << button sits at the panel's foot
     if (i == 15)
-        return { kPaletteX, kPalTop + 24 * 14 + kToggleGap, PaletteW(), kToggleH };
+        return { kPaletteX, _h - kToggleH, PaletteW(), kToggleH };
     return { kPaletteX, kPalTop + 24 * i, PaletteW(), 24 };
 }
 
@@ -1283,7 +1282,7 @@ bool GameUi::PaletteClick(int x, int y)
         if (PaletteCell(i).Contains(x, y))
             cell = i;
     if (cell < 0)
-        return x >= kPaletteX && x < kPaletteX + PaletteW() && y >= kPalTop && y < MapRect().y + MapRect().h; // the column's gaps
+        return x >= kPaletteX && x < kPaletteX + PaletteW() && y >= kPalTop && y < _h; // the column's gaps
     if (cell < 12)
     {
         const Tool t = kPaletteGrid[cell / 2][cell % 2];
