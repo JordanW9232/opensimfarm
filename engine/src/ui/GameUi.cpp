@@ -729,20 +729,26 @@ void GameUi::MoveHistoryThumb(int y, int offset)
     _historyTop = static_cast<int>(std::lround(static_cast<double>(at - track.y) * maxTop / travel));
 }
 
-bool GameUi::HoveredCell(int& cx, int& cy)
+bool GameUi::StatusCell(int& cx, int& cy)
 {
-    return !TouchUi() && _ctx.view && _openMenu < 0 && !_drag && OverMap(_lastMx, _lastMy) && !WindowAt(_lastMx, _lastMy) &&
+    if (TouchUi())
+    {
+        // a finger has no hover: the marked tile the arrows go on from
+        cx = _buildX;
+        cy = _buildY;
+        return _buildActive;
+    }
+    return _ctx.view && _openMenu < 0 && !_drag && OverMap(_lastMx, _lastMy) && !WindowAt(_lastMx, _lastMy) &&
            !MapControlAt(_lastMx, _lastMy) && _ctx.view->CellAt(_lastPx, _lastPy, cx, cy);
 }
 
 std::string GameUi::ToolCostText(int cx, int cy) const
 {
     const ToolInfo& info = GetToolInfo(_tool);
-    TileOffer offer;
-    offer.cost = info.cost;
-    // the build modes pass over a tile that already holds the tool's own kind
-    if (!(_buildMode != BuildMode::Freeform && BuildShapeTileSkipped(*_ctx.state, _tool, cx, cy)))
-        offer = OfferOnTile(*_ctx.state, *_ctx.sim, _tool, cx, cy);
+    TileOffer offer = OfferOnTile(*_ctx.state, *_ctx.sim, _tool, cx, cy);
+    // the build modes pass over a tile that already holds the tool's own kind: nothing is bulldozed there
+    if (_buildMode != BuildMode::Freeform && BuildShapeTileSkipped(*_ctx.state, _tool, cx, cy))
+        offer.bulldoze = 0;
     const char* name = offer.bridge ? Tr("Bridge") : Tr(info.name);
     std::string cost = std::to_string(offer.cost);
     if (offer.bulldoze)
@@ -766,8 +772,9 @@ std::string GameUi::StatusText()
         // bridge tiles have their own price and AutoDoze adds its bulldozing, so a mixed shape shows one term per
         // price: 30x4+25x1=145
         std::vector<std::pair<int, int>> prices = BuildShapePrices(*_ctx.state, *_ctx.sim, _tool, _shapePath, _toolParam);
-        if (prices.empty())
-            prices.emplace_back(info.cost, 0);
+        const TileOffer reached = OfferOnTile(*_ctx.state, *_ctx.sim, _tool, _shapeEndX, _shapeEndY);
+        if (prices.empty()) // every tile is there already
+            prices.emplace_back(reached.cost, 0);
         int count = 0;
         long long total = 0;
         std::string terms;
@@ -787,7 +794,7 @@ std::string GameUi::StatusText()
             return text;
         }
         // the name follows the tile the path has reached, as it does before the press; the cost is the whole path's
-        const char* name = OfferOnTile(*_ctx.state, *_ctx.sim, _tool, _shapeEndX, _shapeEndY).bridge ? Tr("Bridge") : Tr(info.name);
+        const char* name = reached.bridge ? Tr("Bridge") : Tr(info.name);
         if (_shapePath.size() == 1 && count > 0)
             text = ToolCostText(_shapePath[0].first, _shapePath[0].second); // as before the press
         else if (count == 1)
@@ -825,7 +832,7 @@ std::string GameUi::StatusText()
     {
         const ToolInfo& info = GetToolInfo(_tool);
         int cx = -1, cy = -1; // off the farm: the plain price
-        if (!HoveredCell(cx, cy))
+        if (!StatusCell(cx, cy))
             cx = cy = -1;
         text = _tool == Tool::Plant ? TrF("Plant {0}  Seed: {1}", CropName(*_ctx.state, _toolParam & 15),
                                           std::max(5, _ctx.state->MarketPrice(_toolParam & 15) >> 2))

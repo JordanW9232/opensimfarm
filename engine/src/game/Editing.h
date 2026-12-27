@@ -54,7 +54,7 @@ BuildPath PlanFillPreview(const GameState& s, int sx, int sy, int tx, int ty);
 BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty);
 // What one press of the tool on this tile would do, for the status row: the price of the piece, the AutoDoze charge that
 // comes on top (0 = nothing to clear), and whether the piece becomes a bridge (a road over water or a ditch, a ditch
-// across a road). A tile the tool cannot go on gives the tool's plain price.
+// across a road) or the tile already is one. Any other tile the tool cannot go on gives the tool's plain price.
 struct TileOffer
 {
     int cost = 0, bulldoze = 0;

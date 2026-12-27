@@ -168,7 +168,7 @@ public:
 private:
     bool HandleEventCore(const SDL_Event& e);
     std::string ToolCostText(int cx, int cy) const; // the chosen tool with its cost on that tile
-    bool HoveredCell(int& cx, int& cy); // the farm tile under the mouse, when nothing covers it
+    bool StatusCell(int& cx, int& cy); // the farm tile the status row tells about: under the mouse, or a touch screen's marked one
     // ---- the phone layout (ui/PhoneUi.cpp)
     bool _phone = false;
     int _bs = 1;   // the bars: window pixels per bar pixel

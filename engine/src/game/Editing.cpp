@@ -921,6 +921,13 @@ TileOffer OfferOnTile(const GameState& s, Simulation& sim, Tool tool, int x, int
         return offer;
     const MapCell& c = s.world.At(x, y);
     const int id = c.BaseTile();
+    if (kBridge.Has(id) && (tool == Tool::PavedRoad || tool == Tool::DirtRoad || tool == Tool::Ditch))
+    {
+        // already a bridge: named as one too, as a road's own tile keeps the road's name and price
+        offer.bridge = true;
+        offer.cost = kBridgeCost;
+        return offer;
+    }
     if (BuildModeAvailable(tool))
     {
         const int cost = BuildCellCost(s, sim, tool, x, y);

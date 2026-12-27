@@ -3134,6 +3134,61 @@ int MapWindowUiSelfTest()
         check(ui.ShapeTileCount() > 1 && back.rfind("Paved Road  Mode: Straight  Cost: ", 0) == 0,
               "back on bare ground the path shows the tool's name again");
         send(ui, SDL_MOUSEBUTTONUP, 350, 250);
+
+        hoverState.world.At(bx, by).base = 172;
+        check(status(300, 250) == "Bridge  Mode: Straight  Cost: 40", "a bridge already there shows Bridge too");
+        send(ui, SDL_MOUSEBUTTONDOWN, 300, 250);
+        check(ui.StatusText() == "Bridge  Mode: Straight  Cost: 40x0=0", "a path started on it shows Bridge and costs nothing");
+        send(ui, SDL_MOUSEBUTTONUP, 300, 250);
+        for (int x = bx + 1; x <= tx; ++x)
+            hoverState.world.At(x, ty).base = 15; // the road built above is gone again
+        status(400, 250);
+        send(ui, SDL_MOUSEBUTTONDOWN, 400, 250);
+        check(status(300, 250).rfind("Bridge  Mode: Straight  Cost: 30x", 0) == 0 && ui.ShapeTileCount() > 1,
+              "a path that reaches it shows Bridge with the cost of the tiles still to build");
+        send(ui, SDL_MOUSEBUTTONUP, 300, 250);
+        bool named = true;
+        for (Tool tool : { Tool::PavedRoad, Tool::DirtRoad, Tool::Ditch, Tool::Fence, Tool::Trees, Tool::Bulldoze })
+            named = named && OfferOnTile(hoverState, hoverSim, tool, bx, by).bridge ==
+                                 (tool == Tool::PavedRoad || tool == Tool::DirtRoad || tool == Tool::Ditch);
+        check(named, "only the road and ditch tools name a bridge");
+
+        for (const bool straight : { false, true })
+        {
+            GameState touchState = hoverState;
+            touchState.scalars["opt_autodoze"] = 0;
+            touchState.world.At(bx, by).base = 55;
+            Simulation touchSim(touchState);
+            touchSim.SetSpeed(Speed::Normal);
+            GameUi touch(gfx);
+            touch.SetScreenSize(640, 480);
+            touch.SetContext(&touchState, &touchSim, &hoverView);
+            send(touch, SDL_MOUSEBUTTONDOWN, 12, 110); // Paved Road, before the phone layout takes over
+            send(touch, SDL_MOUSEBUTTONUP, 12, 110);
+            if (straight)
+                touch.HandleEvent(e);
+            touch.SetPhone(true);
+            touch.SetScreenSize(360, 640);
+            auto tap = [&](int x, int y) {
+                send(touch, SDL_MOUSEBUTTONDOWN, x, y);
+                send(touch, SDL_MOUSEBUTTONUP, x, y);
+                return touch.StatusText();
+            };
+            int px = 0, py = 0, qx = 0, qy = 0;
+            const bool cells = hoverView.CellAt(180, 320, px, py) && hoverView.CellAt(100, 320, qx, qy) && px != qx;
+            touchState.world.At(px, py).base = 55;
+            touchState.world.At(qx, qy).base = 15;
+            check(cells && touch.StatusText() == "Paved Road  Cost: 30", "phone: no marked tile shows the plain price");
+            if (straight)
+                tap(100, 320);
+            check(tap(180, 320) == "Bridge  Cost: 40" && touchState.world.At(px, py).base == 172,
+                  straight ? "phone: a Straight path that ends in a new bridge shows Bridge" : "phone: the marked tile is the bridge just built");
+            if (straight)
+                continue;
+            check(tap(100, 320) == "Paved Road  Cost: 30", "phone: marking a road shows the road again");
+            const auto cash = touchState.cash;
+            check(tap(180, 320) == "Bridge  Cost: 40" && touchState.cash == cash, "phone: marking a bridge already there shows Bridge, for free");
+        }
     }
     gfx.SetScale(1);
     return failures ? 1 : 0;
