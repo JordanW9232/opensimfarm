@@ -251,7 +251,10 @@ void GameUi::SheetCommand(const std::string& cmd)
     if (cmd.rfind("tool:", 0) == 0)
     {
         const int i = std::clamp(arg(5), 0, 11);
-        _tool = kPaletteGrid[i / 2][i % 2];
+        const Tool chosen = kPaletteGrid[i / 2][i % 2];
+        if (_tool != chosen && PhonePathMode())
+            DropPhonePath(); // the old tool's pending path must not take the new tool's drags
+        _tool = chosen;
         _moveKind = 0;
         _sheet = Sheet::None;
     }

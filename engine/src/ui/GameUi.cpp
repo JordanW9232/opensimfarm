@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <map>
 #include <cstdlib>
+#include <cmath>
 
 namespace osf {
 
@@ -728,44 +729,78 @@ void GameUi::MoveHistoryThumb(int y, int offset)
     _historyTop = static_cast<int>(std::lround(static_cast<double>(at - track.y) * maxTop / travel));
 }
 
+bool GameUi::HoveredCell(int& cx, int& cy)
+{
+    return !TouchUi() && _ctx.view && _openMenu < 0 && !_drag && OverMap(_lastMx, _lastMy) && !WindowAt(_lastMx, _lastMy) &&
+           !MapControlAt(_lastMx, _lastMy) && _ctx.view->CellAt(_lastPx, _lastPy, cx, cy);
+}
+
+std::string GameUi::ToolCostText(int cx, int cy) const
+{
+    const ToolInfo& info = GetToolInfo(_tool);
+    TileOffer offer;
+    offer.cost = info.cost;
+    // the build modes pass over a tile that already holds the tool's own kind
+    if (!(_buildMode != BuildMode::Freeform && BuildShapeTileSkipped(*_ctx.state, _tool, cx, cy)))
+        offer = OfferOnTile(*_ctx.state, *_ctx.sim, _tool, cx, cy);
+    const char* name = offer.bridge ? Tr("Bridge") : Tr(info.name);
+    std::string cost = std::to_string(offer.cost);
+    if (offer.bulldoze)
+        cost += "+" + std::to_string(offer.bulldoze) + "=" + std::to_string(offer.cost + offer.bulldoze);
+    if (BuildModeAvailable(_tool) && !_phone) // the phone's row is narrow, and its picker shows the mode
+        return TrF("{0}  Mode: {1}  Cost: {2}", name, Tr(kBuildModeNames[static_cast<int>(_buildMode)]), cost);
+    return TrF("{0}  Cost: {1}", name, cost);
+}
+
 // the status row's text: the flight, a recent message, the pause notice or the chosen tool's help
 std::string GameUi::StatusText()
 {
     std::string text;
     if (!_ctx.state || !_ctx.sim)
         return text;
-    const bool showMode = BuildModeAvailable(_tool);
+    const bool showMode = BuildModeAvailable(_tool) && !_phone; // the phone's row is narrow, and its picker shows the mode
     const char* modeName = Tr(kBuildModeNames[static_cast<int>(_buildMode)]);
     if (_shapeDrag && !_shapeSuppressed && !_shapePath.empty())
     {
         const ToolInfo& info = GetToolInfo(_tool);
+        // bridge tiles have their own price and AutoDoze adds its bulldozing, so a mixed shape shows one term per
+        // price: 30x4+25x1=145
+        std::vector<std::pair<int, int>> prices = BuildShapePrices(*_ctx.state, *_ctx.sim, _tool, _shapePath, _toolParam);
+        if (prices.empty())
+            prices.emplace_back(info.cost, 0);
         int count = 0;
-        for (const auto& [x, y] : _shapePath)
-            if (!BuildShapeTileSkipped(*_ctx.state, _tool, x, y))
-                ++count;
-        const long long total = static_cast<long long>(info.cost) * count;
+        long long total = 0;
+        std::string terms;
+        for (const auto& [price, n] : prices)
+        {
+            count += n;
+            total += static_cast<long long>(price) * n;
+            terms += (terms.empty() ? "" : "+") + std::to_string(price) + "x" + std::to_string(n);
+        }
         if (_phone && PhonePathMode())
         {
             // The phone has only a narrow single-line status row: keep the numbers together, and let the bars
             // temporarily hide the speed while a shape is being chosen. The cross on the map says where it is blocked.
-            std::string text = std::string(modeName) + "  " + std::to_string(count) + "x" + std::to_string(info.cost) + "=" +
-                               std::to_string(total);
+            std::string text = std::string(modeName) + "  " + terms + "=" + std::to_string(total);
             if (!_shapeBuildable && !_shapeRefusal.empty())
                 text += "  " + _shapeRefusal;
             return text;
         }
-        if (count == 1)
-            text = showMode ? TrF("{0}  Mode: {1}  Cost: {2}", Tr(info.name), modeName, info.cost)
-                            : TrF("{0}  Cost: {1}", Tr(info.name), info.cost);
+        // the name follows the tile the path has reached, as it does before the press; the cost is the whole path's
+        const char* name = OfferOnTile(*_ctx.state, *_ctx.sim, _tool, _shapeEndX, _shapeEndY).bridge ? Tr("Bridge") : Tr(info.name);
+        if (_shapePath.size() == 1 && count > 0)
+            text = ToolCostText(_shapePath[0].first, _shapePath[0].second); // as before the press
+        else if (count == 1)
+            text = TrF("{0}  Mode: {1}  Cost: {2}", name, modeName, total);
+        else if (prices.size() > 1)
+            text = TrF("{0}  Mode: {1}  Cost: {2}", name, modeName, terms + "=" + std::to_string(total));
         else
-            text = showMode ? TrF("{0}  Mode: {1}  Cost: {2}x{3}={4}", Tr(info.name), modeName, info.cost, count,
-                                  total)
-                            : TrF("{0}  Cost: {1}x{2}={3}", Tr(info.name), info.cost, count, total);
+            text = TrF("{0}  Mode: {1}  Cost: {2}x{3}={4}", name, modeName, prices[0].first, count, total);
         if (!_shapeBuildable && !_shapeRefusal.empty())
             text += "  " + _shapeRefusal;
         return text;
     }
-    if (_openMenu < 0 && _events.empty() && !_drag && BuildModeAvailable(_tool) && !WindowAt(_lastMx, _lastMy))
+    if (showMode && _openMenu < 0 && _events.empty() && !_drag && !WindowAt(_lastMx, _lastMy))
     {
         if (BuildModePickerCell().Contains(_lastMx, _lastMy))
             return TrF("Mode: {0}", Tr(kBuildModeNames[static_cast<int>(_buildMode)]));
@@ -789,14 +824,16 @@ std::string GameUi::StatusText()
     else if (_tool != Tool::None)
     {
         const ToolInfo& info = GetToolInfo(_tool);
+        int cx = -1, cy = -1; // off the farm: the plain price
+        if (!HoveredCell(cx, cy))
+            cx = cy = -1;
         text = _tool == Tool::Plant ? TrF("Plant {0}  Seed: {1}", CropName(*_ctx.state, _toolParam & 15),
                                           std::max(5, _ctx.state->MarketPrice(_toolParam & 15) >> 2))
                : _tool == Tool::Spray ? TrF("{0}: click a field", Tr(kSprayNames[_toolParam - 6]))
                : _tool == Tool::Examine ? std::string(Tr("Examine: click a field or an object"))
                : _tool == Tool::Move ? std::string(_moveKind ? Tr("Move: click the new place") : Tr("Move: choose a machine, a barrel or a stored thing"))
                : _tool == Tool::Place ? TrF("Place {0}  Price: {1}", ShopName(*_ctx.state, _toolParam), ShopPrice(*_ctx.state, _toolParam))
-               : info.cost ? (showMode ? TrF("{0}  Mode: {1}  Cost: {2}", Tr(info.name), modeName, info.cost)
-                                       : TrF("{0}  Cost: {1}", Tr(info.name), info.cost))
+               : info.cost ? ToolCostText(cx, cy)
                            : TrF("{0}: not available yet", Tr(info.name));
     }
     return text;
@@ -1104,14 +1141,15 @@ int GameUi::BuildModeMenuWidth() const
 
 Rect GameUi::BuildModePickerCell() const
 {
-    // One compact button over the map: the desktop puts it at the top-left, the phone at the top-right.
+    // One compact button over the map: the desktop puts it at the top-left, the phone at the top-right, or at
+    // the bottom-right while the arrow / UNDO / DONE panel is at the map's top.
     // On the phone the icon part is a 32 x 32 toolbar button, scaled by _bs; a 16-unit arrow area extends it.
     const int k = BuildModePickerScale();
     const Rect map = MapRect();
     const int inset = 2 * k;
     const int w = (_phone ? 48 : kBuildPickerW) * k, h = (_phone ? 32 : kBuildModeButton) * k;
     int x = _phone ? map.x + map.w - w - inset : map.x + inset;
-    int y = _phone ? map.y + inset : map.y + inset;
+    int y = PickerAtBottom() ? map.y + map.h - h - inset : map.y + inset;
     if (_phone)
     {
         x = x / k * k; // keep the button's physical pixel grid aligned for the shared toolbar scaling
@@ -1127,7 +1165,8 @@ Rect GameUi::BuildModeMenuBox() const
     const Rect picker = BuildModePickerCell();
     const int x = _phone ? picker.x + picker.w - width : picker.x; // right-aligned to the picker on the phone
     const int button = _phone ? 32 : kBuildModeButton;
-    return { x, picker.y + picker.h, width, (button * kBuildModeCount + 2 * kBuildModeMenuPad) * k };
+    const int height = (button * kBuildModeCount + 2 * kBuildModeMenuPad) * k;
+    return { x, PickerAtBottom() ? picker.y - height : picker.y + picker.h, width, height }; // at the bottom it opens upwards
 }
 
 Rect GameUi::BuildModeMenuRow(int slot) const
@@ -1486,8 +1525,7 @@ bool GameUi::PaletteClick(int x, int y)
     if (BuildModeAvailable(_tool) && BuildModePickerCell().Contains(x, y))
     {
         _buildModeMenuOpen = !_buildModeMenuOpen;
-        Click();
-        return true;
+        return true; // (the caller plays the click)
     }
     if (_buildModeMenuOpen)
     {
@@ -1500,7 +1538,6 @@ bool GameUi::PaletteClick(int x, int y)
                 const BuildMode chosen = static_cast<BuildMode>(mode);
                 if (_buildMode != chosen)
                     SetBuildMode(chosen);
-                Click();
             }
             _buildModeMenuOpen = false;
             return true; // the menu's own border swallows the press, but an outside click continues below
@@ -1729,12 +1766,16 @@ void GameUi::SetBuildMode(BuildMode chosen)
     if (_shapeDrag)
         CancelShapeDrag();
     if (_phone && _buildActive)
-    {
-        _buildActive = false;
-        _panelHeld = -1;
-        _buildPaths.clear();
-        _buildTrail.clear();
-    }
+        DropPhonePath();
+}
+
+void GameUi::DropPhonePath()
+{
+    CancelShapeDrag();
+    _buildActive = false;
+    _panelHeld = -1;
+    _buildPaths.clear();
+    _buildTrail.clear();
 }
 
 void GameUi::BeginShapeDrag(int px, int py)
@@ -1869,8 +1910,8 @@ static void DrawCellHoverFrame(SDL_Renderer* rd, const SDL_Rect& r, HoverTone to
     SDL_RenderDrawRect(rd, &inner);
 }
 
-// A bright red X with a dark, thick under-stroke so it reads on any ground or crop. It marks only the first
-// blocking tile of a failed build preview; ordinary planned tiles stay white and skipped tiles stay yellow.
+// A bright red X with a dark, thick under-stroke so it reads on any ground or crop. Every tile that cannot be
+// placed on gets one in a failed build preview; the other route tiles stay red-framed as well.
 static void DrawBlockerCross(SDL_Renderer* rd, const SDL_Rect& r)
 {
     const int inset = std::max(2, std::min(r.w, r.h) / 4);
@@ -1888,6 +1929,53 @@ static void DrawBlockerCross(SDL_Renderer* rd, const SDL_Rect& r)
     stroke(2);
     SDL_SetRenderDrawColor(rd, 255, 64, 64, 255);
     stroke(1);
+}
+
+// One ring of a circular outline: pixels from radius outer - thickness up to outer. Only the ring is drawn, so the
+// tile art stays visible inside it.
+static void DrawOutlineRing(SDL_Renderer* rd, int cx, int cy, int outer, int thickness)
+{
+    const int inner = outer - thickness;
+    const int outer2 = outer * outer, inner2 = inner * inner;
+    for (int dy = -outer; dy <= outer; ++dy)
+    {
+        const int outerDx = static_cast<int>(std::sqrt(static_cast<double>(outer2 - dy * dy)));
+        if (std::abs(dy) >= inner)
+        {
+            SDL_RenderDrawLine(rd, cx - outerDx, cy + dy, cx + outerDx, cy + dy);
+            continue;
+        }
+        const int innerDx = static_cast<int>(std::sqrt(static_cast<double>(inner2 - dy * dy)));
+        if (cx - innerDx - 1 >= cx - outerDx)
+            SDL_RenderDrawLine(rd, cx - outerDx, cy + dy, cx - innerDx - 1, cy + dy);
+        if (cx + innerDx + 1 <= cx + outerDx)
+            SDL_RenderDrawLine(rd, cx + innerDx + 1, cy + dy, cx + outerDx, cy + dy);
+    }
+}
+
+// Warm-gold block symbol (circle with a diagonal slash), the chosen mark for a skipped same-kind tile. A dark
+// under-ring and under-stroke keep it readable over ground and existing trees. It is only a skipped-tile marker,
+// not the error mark: blocked tiles keep their red X.
+static void DrawSkippedBlock(SDL_Renderer* rd, const SDL_Rect& r)
+{
+    const int u = std::max(1, std::min(r.w, r.h) / 16);
+    const int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    const auto slash = [&](int thickness) {
+        // Stop inside the ring: the line crosses its interior and merges with the outline, without protruding.
+        const int reach = 3 * u;
+        for (int d = -thickness; d <= thickness; ++d)
+            SDL_RenderDrawLine(rd, cx - reach + d, cy - reach, cx + reach + d, cy + reach);
+    };
+    // The slash's three horizontal columns are about two pixels across when diagonal; the ring's radial stroke
+    // matches that. One dark pixel outside and inside the gold ring matches the slash's narrower dark edging.
+    const int goldOuter = 5 * u, goldThickness = 2;
+    const int darkOuter = goldOuter + 1, darkInner = std::max(1, goldOuter - goldThickness - 1);
+    SDL_SetRenderDrawColor(rd, 0, 0, 0, 255);
+    DrawOutlineRing(rd, cx, cy, darkOuter, darkOuter - darkInner);
+    slash(2);
+    SDL_SetRenderDrawColor(rd, 255, 216, 96, 255); // warm gold, brighter and warmer than the yellow frame
+    DrawOutlineRing(rd, cx, cy, goldOuter, goldThickness);
+    slash(1);
 }
 
 void GameUi::DrawShapePreview()
@@ -1914,14 +2002,17 @@ void GameUi::DrawShapePreview()
     for (int i = 0; i < static_cast<int>(_shapePath.size()); ++i)
     {
         const auto [x, y] = _shapePath[static_cast<size_t>(i)];
+        const bool skipped = BuildShapeTileSkipped(*_ctx.state, _tool, x, y);
         // A failed route is red as a whole (skipped same-kind tiles included once it is mixed with real work).
         // Every tile that cannot be placed on gets an X as well.
-        const HoverTone tone = BuildShapeTileSkipped(*_ctx.state, _tool, x, y)
-                                  ? (!allSkipped && !_shapeBuildable ? HoverTone::Red : HoverTone::Yellow)
-                                  : (_shapeBuildable ? HoverTone::White : HoverTone::Red);
-        DrawCellHoverFrame(rd, _ctx.view->CellRect(x, y), tone);
+        const HoverTone tone = skipped ? (!allSkipped && !_shapeBuildable ? HoverTone::Red : HoverTone::Yellow)
+                                       : (_shapeBuildable ? HoverTone::White : HoverTone::Red);
+        const SDL_Rect r = _ctx.view->CellRect(x, y);
+        DrawCellHoverFrame(rd, r, tone);
         if (blocked[static_cast<size_t>(i)])
-            DrawBlockerCross(rd, _ctx.view->CellRect(x, y));
+            DrawBlockerCross(rd, r);
+        else if (tone == HoverTone::Yellow) // only a tile that is actually skipped, not a skipped tile in a failed route
+            DrawSkippedBlock(rd, r);
     }
     SDL_SetRenderDrawColor(rd, red, green, blue, alpha);
     SDL_RenderSetClipRect(rd, nullptr);
@@ -2014,7 +2105,7 @@ void GameUi::DrawCursor()
     int mx, my;
     MouseState(&mx, &my);
     const int s = _g.Scale();
-    if (!OverMap(mx / s, my / s) || WindowAt(mx / s, my / s) || MapControlAt(mx / s, my / s))
+    if (!OverMap(mx / s, my / s) || WindowAt(mx / s, my / s) || OpenMenuBox().Contains(mx / s, my / s) || MapControlAt(mx / s, my / s))
         return;
     int cx, cy;
     if (!_ctx.view->CellAt(mx, my, cx, cy))
@@ -2434,23 +2525,26 @@ void GameUi::UpdateCursor()
     }
     int mx, my;
     MouseState(&mx, &my);
-    const bool overHistory = _historyOpen && HistoryBox().Contains(mx / scale, my / scale);
-    const bool overMap = _events.empty() && !overHistory && OverMap(mx / scale, my / scale) && !WindowAt(mx / scale, my / scale) &&
-                         !(_popup && PopupBox().Contains(mx / scale, my / scale)) && !MapControlAt(mx / scale, my / scale);
-    int want = -1;
-    if (overMap)
-        switch (_tool)
-        {
-        case Tool::Move: want = _moveKind ? 1 : 0; break; // empty hand: cursor 0, holding: 1 (seen live, user finding F31)
-        case Tool::Examine: want = 2; break;
-        case Tool::Place: want = 4; break;
-        case Tool::Spray: want = 5; break;
-        default: break;
-        }
+    const int want = MapCursorAt(mx / scale, my / scale);
     if (want != _shownCursor)
     {
         SDL_SetCursor(want >= 0 && _cursors[want] ? _cursors[want] : _arrow);
         _shownCursor = want;
+    }
+}
+
+int GameUi::MapCursorAt(int x, int y)
+{
+    if (!_events.empty() || !OverMap(x, y) || WindowAt(x, y) || OpenMenuBox().Contains(x, y) ||
+        (_historyOpen && HistoryBox().Contains(x, y)) || (_popup && PopupBox().Contains(x, y)) || MapControlAt(x, y))
+        return -1;
+    switch (_tool)
+    {
+    case Tool::Move: return _moveKind ? 1 : 0; // empty hand: cursor 0, holding: 1 (seen live, user finding F31)
+    case Tool::Examine: return 2;
+    case Tool::Place: return 4;
+    case Tool::Spray: return 5;
+    default: return -1;
     }
 }
 
@@ -2795,7 +2889,7 @@ static const int kArrowDX[4] = { -1, 0, 0, 1 }, kArrowDY[4] = { 0, -1, 1, 0 }; /
 bool GameUi::LineTool() const
 {
     return _tool == Tool::PavedRoad || _tool == Tool::DirtRoad || _tool == Tool::Fence || _tool == Tool::Ditch ||
-           _tool == Tool::Trees || _tool == Tool::Bulldoze || _tool == Tool::Hay || _tool == Tool::Trough;
+           _tool == Tool::Trees || _tool == Tool::Bulldoze;
 }
 
 Rect GameUi::TouchPanel(int h) const
@@ -2872,14 +2966,17 @@ void GameUi::BeginPhonePath(int px, int py)
     int cx = 0, cy = 0;
     if (!_ctx.view->CellAt(px, py, cx, cy))
         return;
+    if (!_buildActive)
+    {
+        _buildTrail.clear(); // a fresh start (after DONE): UNDO takes back from here on
+        _buildPaths.clear();
+    }
     _buildActive = true;
     _buildX = _phonePathAnchorX = cx;
     _buildY = _phonePathAnchorY = cy;
     _phoneShapeReleaseCommit = false;
     _phonePathPanning = false;
     _phonePathStartSet = PhonePathStartAllowed(cx, cy);
-    _buildTrail.clear();
-    _buildPaths.clear();
     _shapeDrag = true;
     _shapeSuppressed = false;
     _shapeBuildable = false;
@@ -3223,6 +3320,19 @@ void GameUi::PanelRepeat()
     _panelNext = now + 150;
 }
 
+void GameUi::PlaceTouchPanel(const SDL_Rect& mark)
+{
+    // the panel goes to the map's top while the mark is in the lower third of the view, back to the bottom
+    // when it is in the upper third (user 2026-11-11: "when im in the bottom of the map the arrows should be in
+    // the top of the screen")
+    const SDL_Rect mp = MapPixels();
+    const int cy = mark.y + mark.h / 2;
+    if (cy > mp.y + mp.h * 2 / 3)
+        _panelTop = true;
+    else if (cy < mp.y + mp.h / 3)
+        _panelTop = false;
+}
+
 void GameUi::DrawPlantConfirm()
 {
     if (_plantPending && (_tool != Tool::Plant || !TouchUi() || !_ctx.view || !_ctx.sim || !_ctx.state))
@@ -3245,17 +3355,7 @@ void GameUi::DrawPlantConfirm()
     const bool ok = _buildActive || PlantMark(r, why);
     if (_buildActive)
         r = _ctx.view->CellRect(_buildX, _buildY, 1, 1);
-    {
-        // the panel goes to the map's top while the mark is in the lower third of the view, back to the bottom
-        // when it is in the upper third (user 2026-11-11: "when im in the bottom of the map the arrows should be in
-        // the top of the screen")
-        const SDL_Rect mp = MapPixels();
-        const int cy = r.y + r.h / 2;
-        if (cy > mp.y + mp.h * 2 / 3)
-            _panelTop = true;
-        else if (cy < mp.y + mp.h / 3)
-            _panelTop = false;
-    }
+    PlaceTouchPanel(r);
     if (_buildActive)
     {
         const bool pendingPreview = _shapeDrag && !_shapeSuppressed && !_shapePath.empty();
@@ -3365,6 +3465,8 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
     // where the pointer leaves the window (AutoScroll's held edge, see AutoScroll)
     if (e.type == SDL_MOUSEMOTION)
     {
+        _lastPx = e.motion.x;
+        _lastPy = e.motion.y;
         _lastMx = e.motion.x / s;
         _lastMy = e.motion.y / s;
     }
@@ -3669,7 +3771,7 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
             }
             return true;
         }
-        // The desktop palette owns these controls everywhere; on a phone only the top-right mode picker/menu are
+        // The desktop palette owns these controls everywhere; on a phone only the mode picker/menu are
         // PaletteClick targets, and MapControlAt identifies exactly those two controls there.
         if ((!_phone || MapControlAt(x, y)) && PaletteClick(x, y))
         {
@@ -4050,9 +4152,9 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         // Build modes (engine additions): Shift+1..4 follow the picker's order: Freeform, Straight, Outline, Fill.
         // These are direct choices only (no cycling). Unmodified numbers still control the game speed in main.
-        // Never while typing in a window or flying: those handlers are above. A change cancels a preview held
-        // under the old rule.
-        if (!_phone && _windows.empty() && BuildModeAvailable(_tool) && !e.key.repeat &&
+        // Never with a window open or while flying (the flight keys above let the numbers through for the game speed).
+        // A change cancels a preview held under the old rule.
+        if (!_phone && _windows.empty() && !(_ctx.sim && _ctx.sim->Plane().Flying()) && BuildModeAvailable(_tool) && !e.key.repeat &&
             (e.key.keysym.mod & KMOD_SHIFT) && !(e.key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)))
         {
             const SDL_Keycode k = e.key.keysym.sym;

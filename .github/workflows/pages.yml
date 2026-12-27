@@ -6,7 +6,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ["site/**", "engine/src/**", "engine/CMakeLists.txt", "engine/tools/build_web.sh", ".github/workflows/pages.yml"]
+    paths: ["site/**", "engine/src/**", "engine/images/**", "engine/CMakeLists.txt", "engine/tools/build_web.sh", "engine/tools/EmbedBuildModeIcons.cmake", "engine/tools/png_to_rgb.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,6 +41,8 @@ jobs:
           fi
           ~/emsdk/emsdk install "$EMSDK_VERSION"
           ~/emsdk/emsdk activate "$EMSDK_VERSION"
+      - name: Install Pillow (the build embeds the build-mode icons with it)
+        run: sudo apt-get update && sudo apt-get install -y python3-pil
       - name: Build the browser version
         run: EMSDK=~/emsdk engine/tools/build_web.sh
       - uses: actions/configure-pages@v5

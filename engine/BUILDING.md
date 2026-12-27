@@ -6,6 +6,9 @@ The short version is in [README.md](../README.md). This file has the details.
 The source is in `engine/`. The Linux steps were tested on Fedora 44 and Ubuntu 24.04; the installers for both
 systems are built on Linux. Build folders (`engine/build*`) and packages (`engine/dist/`) are not tracked.
 
+Every build, the browser version included, needs Python 3 with Pillow, which embeds the build-mode icons:
+`python3-pil` on Debian/Ubuntu, `python3-pillow` on Fedora, or `python -m pip install Pillow` on Windows.
+
 ### The desktop game
 Linux, with a C++17 compiler, CMake 3.16+ and the SDL2 development package (`libsdl2-dev` on Debian/Ubuntu,
 `SDL2-devel` or `sdl2-compat-devel` on Fedora):
@@ -116,7 +119,7 @@ The same engine compiled to WebAssembly with Emscripten. The page is `site/play/
 4. Test it: see [The browser version, headless](#the-browser-version-headless).
 
 Publishing: `.github/workflows/pages.yml` installs the same SDK, runs `build_web.sh` and publishes `site/` to
-GitHub Pages on every push to `main` that changes `site/`, `engine/src/`, `engine/CMakeLists.txt` or the script
+GitHub Pages on every push to `main` that changes `site/`, `engine/src/`, `engine/images/`, `engine/CMakeLists.txt` or the build scripts
 (or by hand from the Actions tab). The page needs no special server headers: the game uses no threads.
 
 ## Tests

@@ -2953,18 +2953,187 @@ int MapWindowUiSelfTest()
               "Shift+1..4 select their modes directly; only actual changes play the picker's click sound");
         check(key(SDLK_4, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Fill && clicks == 3,
               "pressing the already-active mode shortcut makes no sound");
+        // the picker sits at the map's top-left corner (24, 62); its menu opens under it, Freeform first
+        clicks = 0;
+        send(ui, SDL_MOUSEBUTTONDOWN, 36, 74);
+        send(ui, SDL_MOUSEBUTTONUP, 36, 74);
+        const int opened = clicks;
+        send(ui, SDL_MOUSEBUTTONDOWN, 36, 100);
+        send(ui, SDL_MOUSEBUTTONUP, 36, 100);
+        check(opened == 1 && clicks == 2 && ui.CurrentBuildMode() == BuildMode::Freeform,
+              "opening the picker and choosing a mode make one click sound each");
+        key(SDLK_4, KMOD_SHIFT);
         clicks = 0;
         check(!key(SDLK_m) && !key(SDLK_m, KMOD_SHIFT) && !key(SDLK_f) && !key(SDLK_s) && !key(SDLK_i) && !key(SDLK_o) &&
                   ui.CurrentBuildMode() == BuildMode::Fill && clicks == 0,
               "there are no cycle or letter-key shortcuts and they make no click sound");
         check(!key(SDLK_2, static_cast<Uint16>(KMOD_SHIFT | KMOD_CTRL)) && ui.CurrentBuildMode() == BuildMode::Fill &&
                   clicks == 0, "Shift+number with Ctrl or Alt is not a build-mode shortcut and makes no click sound");
+        bool plain = IsGameSpeedKey(SDLK_0, 0), shifted = false;
+        for (SDL_Keycode k = SDLK_1; k <= SDLK_4; ++k)
+        {
+            plain = plain && IsGameSpeedKey(k, 0) && IsGameSpeedKey(k, KMOD_NUM);
+            shifted = shifted || IsGameSpeedKey(k, KMOD_LSHIFT) || IsGameSpeedKey(k, KMOD_RSHIFT);
+        }
+        check(plain && !shifted, "0-4 set the game speed, and Shift+1..4 never do, whatever the tool");
         // Palette cell 0 is Move, which has no alternate build modes.
         send(ui, SDL_MOUSEBUTTONDOWN, 12, 62);
         send(ui, SDL_MOUSEBUTTONUP, 12, 62);
         clicks = 0;
         check(!key(SDLK_4, KMOD_SHIFT) && ui.CurrentBuildMode() == BuildMode::Fill && clicks == 0,
               "mode shortcuts are ignored, without a click sound, when the selected tool does not support build modes");
+    }
+    {
+        GameState pathState;
+        pathState.ResizeMap(kOriginalMapSize);
+        for (int x = 0; x < pathState.world.size; ++x)
+            for (int y = 0; y < pathState.world.size; ++y)
+                pathState.world.At(x, y).base = 15;
+        pathState.items.assign(512 * 12, 0);
+        pathState.structures.assign(127 * 70, 0);
+        pathState.cash = 1000000;
+        Simulation pathSim(pathState);
+        MapView pathView;
+        pathView.SetWorld(&pathState.world);
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&pathState, &pathSim, &pathView);
+        std::printf("-- phone: UNDO across build-mode paths, and another tool drops the pending one\n");
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 110); // Paved Road, then Fill, before the phone layout takes over
+        send(ui, SDL_MOUSEBUTTONUP, 12, 110);
+        SDL_Event e{};
+        e.type = SDL_KEYDOWN;
+        e.key.keysym.sym = SDLK_4;
+        e.key.keysym.mod = KMOD_SHIFT;
+        ui.HandleEvent(e);
+        ui.SetPhone(true);
+        ui.SetScreenSize(360, 640);
+        auto tap = [&](int x, int y) {
+            send(ui, SDL_MOUSEBUTTONDOWN, x, y);
+            send(ui, SDL_MOUSEBUTTONUP, x, y);
+        };
+        auto roads = [&] {
+            int n = 0;
+            for (int x = 0; x < pathState.world.size; ++x)
+                for (int y = 0; y < pathState.world.size; ++y)
+                    n += BuildShapeTileSkipped(pathState, Tool::PavedRoad, x, y);
+            return n;
+        };
+        auto undo = [&] {
+            const Rect b = ui.UndoButtonBox();
+            tap(b.x + b.w / 2, b.y + b.h / 2);
+        };
+        tap(100, 220);
+        check(ui.CurrentBuildMode() == BuildMode::Fill && ui.ShapeDragActive(), "a tap on the farm starts a Fill path");
+        tap(180, 220);
+        const int one = roads();
+        tap(100, 300);
+        tap(180, 300);
+        const int two = roads();
+        tap(100, 380);
+        check(one > 1 && two > one && ui.ShapeTileCount() == 1, "two paths are built and a third is started");
+        undo();
+        check(roads() == one && ui.ShapeTileCount() == 0, "UNDO cancels the started path and bulldozes the one before it");
+        undo();
+        check(roads() == 0, "UNDO again bulldozes the path before that");
+        tap(180, 320);
+        const Rect farm = ui.MapRect(), up = ui.ModePickerBox();
+        ui.PlaceTouchPanel({ 180, farm.y + farm.h - 20, 16, 16 });
+        const Rect down = ui.ModePickerBox(), menu = ui.ModeMenuBox(), undoTop = ui.UndoButtonBox();
+        check(up.y < farm.y + farm.h / 3 && undoTop.y < farm.y + farm.h / 3 && down.x == up.x &&
+                  down.y > farm.y + farm.h * 2 / 3 && down.y + down.h <= farm.y + farm.h,
+              "the mode button goes to the bottom-right corner when the arrow panel goes to the top");
+        check(menu.y + menu.h == down.y && menu.y >= farm.y, "its menu opens upwards there and stays on the farm");
+        tap(down.x + 8, down.y + 8);
+        tap(menu.x + menu.w / 2, menu.y + 8);
+        check(ui.CurrentBuildMode() == BuildMode::Freeform && ui.ModePickerBox().y == up.y,
+              "a mode can be chosen there, and the button returns to the top once the panel is gone");
+        ui.SetPhone(false); // back to Fill by the shortcut
+        ui.HandleEvent(e);
+        ui.SetPhone(true);
+        tap(180, 320);
+        // along the tool bar's bottom row until the bulldozer is reached
+        for (int x = 4; x < 360 && ui.CurrentTool() != Tool::Bulldoze; x += 8)
+        {
+            send(ui, SDL_MOUSEBUTTONDOWN, x, 620);
+            send(ui, SDL_MOUSEBUTTONUP, x, 620);
+        }
+        check(ui.CurrentTool() == Tool::Bulldoze && !ui.ShapeDragActive(), "choosing the bulldozer drops the road's path");
+    }
+    {
+        GameState hoverState;
+        hoverState.ResizeMap(kOriginalMapSize);
+        for (int x = 0; x < hoverState.world.size; ++x)
+            for (int y = 0; y < hoverState.world.size; ++y)
+                hoverState.world.At(x, y).base = 15;
+        hoverState.items.assign(512 * 12, 0);
+        hoverState.structures.assign(127 * 70, 0);
+        hoverState.cash = 1000000;
+        Simulation hoverSim(hoverState);
+        hoverSim.SetSpeed(Speed::Normal);
+        MapView hoverView;
+        hoverView.SetWorld(&hoverState.world);
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&hoverState, &hoverSim, &hoverView);
+        std::printf("-- the mouse cursor over an open menu\n");
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 62); // Move, which has its own cursor on the farm
+        send(ui, SDL_MOUSEBUTTONUP, 12, 62);
+        const Rect land = ui.MapRect();
+        // the first menu that opens over the farm
+        Rect drop{ 0, 0, 0, 0 };
+        for (int x = 4; x < 400 && !land.Contains(drop.x + drop.w / 2, drop.y + drop.h - 4); x += 8)
+        {
+            send(ui, SDL_MOUSEBUTTONDOWN, x, 6);
+            drop = ui.OpenMenuBox();
+        }
+        const int mx = drop.x + drop.w / 2, my = drop.y + drop.h - 4;
+        check(land.Contains(mx, my) && ui.CurrentTool() == Tool::Move && ui.MapCursorAt(mx, my) == -1,
+              "a menu that lies over the farm shows the arrow");
+        check(ui.MapCursorAt(land.x + land.w / 2, land.y + land.h - 40) == 0, "beside the menu the farm keeps the tool's cursor");
+        SDL_Event esc{};
+        esc.type = SDL_KEYDOWN;
+        esc.key.keysym.sym = SDLK_ESCAPE;
+        ui.HandleEvent(esc);
+        check(ui.OpenMenuBox().w == 0 && ui.MapCursorAt(mx, my) == 0, "with the menu closed the tool's cursor is back there");
+        std::printf("-- the status row follows the hovered tile\n");
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 110); // Paved Road
+        send(ui, SDL_MOUSEBUTTONUP, 12, 110);
+        int bx = 0, by = 0, tx = 0, ty = 0;
+        const bool on = hoverView.CellAt(300, 250, bx, by) && hoverView.CellAt(400, 250, tx, ty) && bx != tx;
+        auto status = [&](int x, int y) {
+            send(ui, SDL_MOUSEMOTION, x, y);
+            return ui.StatusText();
+        };
+        const std::string plain = "Paved Road  Mode: Freeform  Cost: 30";
+        check(on && status(300, 250) == plain, "bare ground shows the tool and its price");
+        hoverState.world.At(bx, by).base = 55; // water
+        hoverState.world.At(tx, ty).base = 131; // a tree
+        check(status(300, 250) == "Bridge  Mode: Freeform  Cost: 40", "a road over water shows Bridge and the bridge's price");
+        check(status(400, 250) == plain, "a tree shows the plain price with AutoDoze off");
+        hoverState.scalars["opt_autodoze"] = 1;
+        check(status(400, 250) == "Paved Road  Mode: Freeform  Cost: 30+25=55", "a tree adds the bulldozing with AutoDoze on");
+        check(status(300, 5) == plain, "off the farm the plain price comes back");
+        SDL_Event e{};
+        e.type = SDL_KEYDOWN;
+        e.key.keysym.sym = SDLK_2;
+        e.key.keysym.mod = KMOD_SHIFT;
+        ui.HandleEvent(e);
+        status(300, 250);
+        send(ui, SDL_MOUSEBUTTONDOWN, 300, 250);
+        check(ui.ShapeDragActive() && ui.StatusText() == "Bridge  Mode: Straight  Cost: 40", "pressing the tile keeps the same text");
+        send(ui, SDL_MOUSEBUTTONUP, 300, 250);
+        hoverState.world.At(bx, by).base = 55; // water again, reached by a path from the tree's side
+        status(400, 250);
+        send(ui, SDL_MOUSEBUTTONDOWN, 400, 250);
+        const std::string reached = status(300, 250);
+        check(ui.ShapeTileCount() > 2 && reached.rfind("Bridge  Mode: Straight  Cost: 30x", 0) == 0 &&
+                  reached.find("+40x1+25x1=") != std::string::npos,
+              "a path that reaches the water shows Bridge with the whole path's cost");
+        const std::string back = status(350, 250);
+        check(ui.ShapeTileCount() > 1 && back.rfind("Paved Road  Mode: Straight  Cost: ", 0) == 0,
+              "back on bare ground the path shows the tool's name again");
+        send(ui, SDL_MOUSEBUTTONUP, 350, 250);
     }
     gfx.SetScale(1);
     return failures ? 1 : 0;

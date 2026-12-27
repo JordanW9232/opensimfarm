@@ -52,6 +52,21 @@ BuildPath PlanFillPreview(const GameState& s, int sx, int sy, int tx, int ty);
 // The perimeter of that rectangle in row-major order, with both corners and all four sides included. A rectangle
 // that is only one row or one column wide (including one tile) has every cell on its perimeter.
 BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty);
+// What one press of the tool on this tile would do, for the status row: the price of the piece, the AutoDoze charge that
+// comes on top (0 = nothing to clear), and whether the piece becomes a bridge (a road over water or a ditch, a ditch
+// across a road). A tile the tool cannot go on gives the tool's plain price.
+struct TileOffer
+{
+    int cost = 0, bulldoze = 0;
+    bool bridge = false;
+};
+TileOffer OfferOnTile(const GameState& s, Simulation& sim, Tool tool, int x, int y);
+// What the tiles still to place cost: (price of one tile, how many tiles at that price), the lowest price first. A
+// bridge tile has its own price; a tile that cannot be built counts at the tool's plain price. An AutoDoze tile counts
+// at the tool's plain price too, and the bulldozing comes as one more entry at the end: (25, tiles to clear). Skipped
+// tiles are left out, so a shape of nothing but skipped tiles gives an empty list.
+std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Simulation& sim, Tool tool,
+                                                  const std::vector<std::pair<int, int>>& cells, int param = 0);
 // One flag per planned/previewed tile: true when that tile cannot be built now (wrong terrain, occupied, not owned,
 // town land...), skipping tiles that already hold the selected tool's own kind. An unaffordable route has no blocked
 // flags. The UI draws its obstacle X on every flagged tile of a failed preview.

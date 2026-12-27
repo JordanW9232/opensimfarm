@@ -3547,6 +3547,10 @@ msgid "Mode: {0}"
 msgstr "Modo: {0}"
 
 #: src/ui/GameUi.cpp
+msgid "Bridge"
+msgstr "Ponte"
+
+#: src/ui/GameUi.cpp
 msgid "{0}  Mode: {1}  Cost: {2}"
 msgstr "{0}  Modo: {1}  Custo: {2}"
 
@@ -3554,20 +3558,9 @@ msgstr "{0}  Modo: {1}  Custo: {2}"
 msgid "{0}  Mode: {1}  Cost: {2}x{3}={4}"
 msgstr "{0}  Modo: {1}  Custo: {2}x{3}={4}"
 
-
-
-
-
-#: src/ui/GameUi.cpp
-msgid "Tap highlight: build"
-msgstr "Toque o destaque: construir"
-
-#: src/ui/GameUi.cpp
-msgid "Cannot build here"
-msgstr "Não é possível construir aqui"
 #: src/ui/Windows.cpp
 msgid "Build modes"
-msgstr "Modos de construcción"
+msgstr "Modos de construção"
 
 #: src/ui/Windows.cpp
 msgid "Shift+1/2/3/4 to switch build mode for the selected tool if it has any. Available for roads, fences, ditches, and trees. Freeform is the default behavior. For other modes, click and drag to place many tiles at once."

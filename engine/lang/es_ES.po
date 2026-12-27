@@ -3547,6 +3547,10 @@ msgid "Mode: {0}"
 msgstr "Modo: {0}"
 
 #: src/ui/GameUi.cpp
+msgid "Bridge"
+msgstr "Puente"
+
+#: src/ui/GameUi.cpp
 msgid "{0}  Mode: {1}  Cost: {2}"
 msgstr "{0}  Modo: {1}  Coste: {2}"
 
@@ -3554,17 +3558,6 @@ msgstr "{0}  Modo: {1}  Coste: {2}"
 msgid "{0}  Mode: {1}  Cost: {2}x{3}={4}"
 msgstr "{0}  Modo: {1}  Coste: {2}x{3}={4}"
 
-
-
-
-
-#: src/ui/GameUi.cpp
-msgid "Tap highlight: build"
-msgstr "Toca la marca: construir"
-
-#: src/ui/GameUi.cpp
-msgid "Cannot build here"
-msgstr "No se puede construir aquí"
 #: src/ui/Windows.cpp
 msgid "Build modes"
 msgstr "Modos de construcción"

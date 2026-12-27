@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <queue>
 
 namespace osf {
@@ -912,6 +913,56 @@ BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty)
     return outline;
 }
 
+TileOffer OfferOnTile(const GameState& s, Simulation& sim, Tool tool, int x, int y)
+{
+    TileOffer offer;
+    offer.cost = GetToolInfo(tool).cost;
+    if (!s.world.In(x, y))
+        return offer;
+    const MapCell& c = s.world.At(x, y);
+    const int id = c.BaseTile();
+    if (BuildModeAvailable(tool))
+    {
+        const int cost = BuildCellCost(s, sim, tool, x, y);
+        if (cost < 0 || kGround.Has(id))
+            return offer;
+        if (AutoDozable(id))
+            offer.bulldoze = GetToolInfo(Tool::Bulldoze).cost;
+        else
+        {
+            offer.bridge = true; // the only other thing these tools can go on
+            offer.cost = cost;
+        }
+    }
+    else if (tool == Tool::Hay || tool == Tool::Trough)
+    {
+        const auto autodoze = s.scalars.find("opt_autodoze");
+        if (autodoze != s.scalars.end() && autodoze->second && AutoDozable(id) && !c.HasObject() && !(c.overlay & 0x4000))
+            offer.bulldoze = GetToolInfo(Tool::Bulldoze).cost;
+    }
+    return offer;
+}
+
+std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Simulation& sim, Tool tool,
+                                                  const std::vector<std::pair<int, int>>& cells, int param)
+{
+    std::map<int, int> prices;
+    int cleared = 0; // the rocks and trees AutoDoze bulldozes first
+    for (const auto& [x, y] : cells)
+    {
+        if (BuildShapeTileSkipped(s, tool, x, y))
+            continue;
+        const int cost = BuildCellCost(s, sim, tool, x, y, param);
+        const bool dozed = cost >= 0 && AutoDozable(s.world.At(x, y).BaseTile());
+        cleared += dozed;
+        ++prices[cost >= 0 && !dozed ? cost : GetToolInfo(tool).cost];
+    }
+    std::vector<std::pair<int, int>> result(prices.begin(), prices.end());
+    if (cleared)
+        result.emplace_back(GetToolInfo(Tool::Bulldoze).cost, cleared);
+    return result;
+}
+
 std::vector<bool> BuildShapeBlockedTiles(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param)
 {
     std::vector<bool> blocked;
@@ -1120,6 +1171,33 @@ int BuildModeSelfTest()
     check(BuildCellCost(dz, dzSim, Tool::PavedRoad, 12, 10) == 55, "AutoDoze lets a road through a tree at the combined price");
     const BuildPath dozed = PlanBuildPath(dz, dzSim, Tool::PavedRoad, 10, 10, 13, 10);
     check(dozed.cells.size() == 4, "AutoDoze clears trees along the planned straight road");
+    auto offers = [](const GameState& s, Simulation& sim, Tool tool, int x, int y, int cost, int bulldoze, bool bridge) {
+        const TileOffer o = OfferOnTile(s, sim, tool, x, y);
+        // what is shown must be what a press takes
+        GameState paid = s;
+        Simulation paidSim(paid);
+        const auto before = paid.cash;
+        const bool ok = ApplyTool(paid, paidSim, tool, x, y).ok;
+        return o.cost == cost && o.bulldoze == bulldoze && o.bridge == bridge && (!ok || before - paid.cash == cost + bulldoze);
+    };
+    check(offers(dz, dzSim, Tool::PavedRoad, 12, 10, 30, 25, false) && offers(dz, dzSim, Tool::Hay, 12, 10, GetToolInfo(Tool::Hay).cost, 25, false) &&
+              offers(dz, dzSim, Tool::PavedRoad, 11, 10, 30, 0, false),
+          "a hovered tree adds the bulldozing to the tool's price with AutoDoze on, bare ground does not");
+    dz.scalars["opt_autodoze"] = 0;
+    check(offers(dz, dzSim, Tool::PavedRoad, 12, 10, 30, 0, false) && offers(dz, dzSim, Tool::Hay, 12, 10, GetToolInfo(Tool::Hay).cost, 0, false),
+          "with AutoDoze off a hovered tree adds nothing");
+    dz.scalars["opt_autodoze"] = 1;
+    check(offers(wall, wallSim, Tool::Ditch, 20, 10, 40, 0, true) && offers(wall, wallSim, Tool::PavedRoad, 20, 10, 30, 0, false),
+          "a ditch over a road is offered as a bridge, a road over a road is not");
+    using Prices = std::vector<std::pair<int, int>>;
+    check(BuildShapePrices(dz, dzSim, Tool::PavedRoad, dozed.cells) == Prices{ { 30, 4 }, { 25, 1 } },
+          "the shown cost counts an AutoDoze tile at the plain price and the bulldozing on its own");
+    check(BuildShapePrices(dz, dzSim, Tool::PavedRoad, { { 12, 10 } }) == Prices{ { 30, 1 }, { 25, 1 } },
+          "a single AutoDoze tile shows its bulldozing on its own as well");
+    check(BuildShapePrices(wall, wallSim, Tool::Ditch, roadRow) == Prices{ { 40, 1 }, { 80, 5 } },
+          "the shown cost counts a bridge tile at the bridge price");
+    check(BuildShapePrices(wall, wallSim, Tool::PavedRoad, roadRow) == Prices{ { 30, 5 } },
+          "the shown cost leaves out a skipped tile");
     bool applied = !dozed.cells.empty();
     for (const auto& [x, y] : dozed.cells)
     {

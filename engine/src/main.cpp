@@ -2697,7 +2697,7 @@ int main(int argc, char** argv)
         return failed;
     }
     if (argc > 1 && std::strcmp(argv[1], "--buildmodetest") == 0)
-        return BuildModeSelfTest(); // Freeform / Straight build modes and the minimum-turn path planner (no game folder needed)
+        return BuildModeSelfTest(); // the build modes' planners, tile rules and costs (no game folder needed)
     if (argc > 1 && std::strcmp(argv[1], "--graphicstest") == 0)
     {
         // Modern Render in memory: the tile smoothing on the player's tiles and the glide tracking, nothing written
@@ -4374,7 +4374,7 @@ int main(int argc, char** argv)
                 const SDL_Keycode k = e.key.keysym.sym;
                 if (k == SDLK_ESCAPE)
                     ui.AskQuit(); // as File > Quit (the engine's key; nothing was open to close)
-                else if (k >= SDLK_0 && k <= SDLK_4 && !(e.key.keysym.mod & (KMOD_CTRL | KMOD_ALT)))
+                else if (IsGameSpeedKey(k, e.key.keysym.mod))
                 {
                     // the engine's speed keys (user finding Q17): 1 Slow, 2 Normal, 3 Fast, 4 Ultra, 0 Pause
                     static const Speed kKey[5] = { Speed::Paused, Speed::Slow, Speed::Normal, Speed::Fast, Speed::Ultra };

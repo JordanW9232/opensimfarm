@@ -20,6 +20,13 @@
 
 namespace osf {
 
+// The game-speed keys: 0-4 without Ctrl or Alt. Shift+1..4 belong to the build modes, so they never change the speed,
+// also when the chosen tool has no build modes, while flying, or when the key is held and repeats.
+inline bool IsGameSpeedKey(SDL_Keycode k, Uint16 mod)
+{
+    return k >= SDLK_0 && k <= SDLK_4 && !(mod & (KMOD_CTRL | KMOD_ALT)) && (k == SDLK_0 || !(mod & KMOD_SHIFT));
+}
+
 // The main-screen interface: menu bar, toolbar band with date and
 // funds, a status strip, and the floating windows. Works in 640x480-style units times the UI scale; the
 // screen may be wider or taller than 640x480, the right part of the toolbar stays on the right edge.
@@ -104,6 +111,20 @@ public:
     void SetToolNamesOn(bool on) { _toolNames = on; }
     Tool CurrentTool() const { return _tool; }
     BuildMode CurrentBuildMode() const { return _buildMode; }
+    bool ShapeDragActive() const { return _shapeDrag; } // a build-mode shape is being chosen
+    size_t ShapeTileCount() const { return _shapePath.size(); } // the tiles its preview shows
+    void PlaceTouchPanel(const SDL_Rect& mark); // the plant / build panel's side of the map, away from the mark (window pixels)
+    std::string StatusText();
+    Rect OpenMenuBox() const { return _openMenu >= 0 ? MenuBox(_openMenu) : Rect{ 0, 0, 0, 0 }; } // the dropped-down menu
+    int MapCursorAt(int x, int y); // the tool's own mouse cursor at this place, -1 = the arrow
+    Rect ModePickerBox() const { return BuildModePickerCell(); }
+    Rect ModeMenuBox() const { return BuildModeMenuBox(); }
+    Rect UndoButtonBox() const // the arrow panel's UNDO, in interface units
+    {
+        const Rect b = BuildButton(1);
+        const int f = FlightScale();
+        return { b.x * f, b.y * f, b.w * f, b.h * f };
+    }
     bool Modal() const { return !_events.empty(); } // an event box stops the clock
     // touch screens: whether a touch at (x, y) (window pixels after the mouse conversion) lands on the free farm map,
     // to be read as map gestures (pan, pinch, tap, long press) rather than as a mouse; touch mode also stops the edge
@@ -146,7 +167,8 @@ public:
 
 private:
     bool HandleEventCore(const SDL_Event& e);
-    std::string StatusText();
+    std::string ToolCostText(int cx, int cy) const; // the chosen tool with its cost on that tile
+    bool HoveredCell(int& cx, int& cy); // the farm tile under the mouse, when nothing covers it
     // ---- the phone layout (ui/PhoneUi.cpp)
     bool _phone = false;
     int _bs = 1;   // the bars: window pixels per bar pixel
@@ -239,6 +261,7 @@ private:
     // The build modes use one compact picker button over the map's top-left corner. It shows the active mode's
     // icon and a dropdown arrow; the opened menu lists all four modes with their translated names.
     Rect BuildModePickerCell() const;
+    bool PickerAtBottom() const { return _phone && _buildActive && _panelTop; } // the phone's arrow panel has the top
     Rect BuildModeMenuBox() const;
     Rect BuildModeMenuRow(int slot) const;
     int BuildModeMenuModeAt(int x, int y) const;
@@ -363,6 +386,7 @@ private:
     void BeginPhonePath(int px, int py);
     void PhoneShapeTap(int px, int py); // tap start, adjust with arrows, tap endpoint to build
     void CommitPhonePath();
+    void DropPhonePath(); // the pending path, its arrow panel and its UNDO go away (another mode or tool)
     bool _phoneShapeReleaseCommit = false; // second phone-path press: build when that press is released
     bool _phonePathPanning = false;        // a map pan/pinch owns the current touch
     bool _phonePathStartSet = false;       // the start anchor is on a usable tile (not still sitting on an obstacle)
@@ -403,6 +427,7 @@ private:
     // pointer is held at the screen edge, so the engine scrolls on as if it stayed there until it comes back
     int _parkedX = 0, _parkedY = 0;
     int _lastMx = -1, _lastMy = -1;
+    int _lastPx = -1, _lastPy = -1; // the same place in window pixels, as the map view counts
     int _popupWas = 0; // the list open when the last palette click came in
     int _toolParam = 0;
     int _popup = 0;
