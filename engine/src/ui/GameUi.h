@@ -113,15 +113,17 @@ public:
     BuildMode CurrentBuildMode() const { return _buildMode; }
     bool ShapeDragActive() const { return _shapeDrag; } // a build-mode shape is being chosen
     size_t ShapeTileCount() const { return _shapePath.size(); } // the tiles its preview shows
+    std::pair<int, int> MarkedTile() const { return { _buildX, _buildY }; } // a touch screen's marked tile
     void PlaceTouchPanel(const SDL_Rect& mark); // the plant / build panel's side of the map, away from the mark (window pixels)
     std::string StatusText();
     Rect OpenMenuBox() const { return _openMenu >= 0 ? MenuBox(_openMenu) : Rect{ 0, 0, 0, 0 }; } // the dropped-down menu
     int MapCursorAt(int x, int y); // the tool's own mouse cursor at this place, -1 = the arrow
     Rect ModePickerBox() const { return BuildModePickerCell(); }
     Rect ModeMenuBox() const { return BuildModeMenuBox(); }
-    Rect UndoButtonBox() const // the arrow panel's UNDO, in interface units
+    Rect UndoButtonBox() const { return BuildButtonBox(1); }
+    Rect BuildButtonBox(int k) const // the arrow panel's DONE, UNDO, left, up, down, right and tick, in interface units
     {
-        const Rect b = BuildButton(1);
+        const Rect b = BuildButton(k);
         const int f = FlightScale();
         return { b.x * f, b.y * f, b.w * f, b.h * f };
     }
@@ -168,12 +170,14 @@ public:
 private:
     bool HandleEventCore(const SDL_Event& e);
     std::string ToolCostText(int cx, int cy) const; // the chosen tool with its cost on that tile
+    bool FreeformSummary(int cx, int cy) const;     // an upright phone in Freeform: that tile's cost as a path's of one
     bool StatusCell(int& cx, int& cy); // the farm tile the status row tells about: under the mouse, or a touch screen's marked one
     // ---- the phone layout (ui/PhoneUi.cpp)
     bool _phone = false;
     int _bs = 1;   // the bars: window pixels per bar pixel
     int _fs = 1;   // the windows' and lists' largest scale
     bool _side = false; // landscape: the big buttons in a column at the right instead of a bar at the bottom
+    bool PhonePortrait() const { return _phone && !_side; } // the narrow status row: it shows the short cost text
     int _pw = 1, _ph = 1; // the phone's screen in window pixels (_w / _h are the layer's space while it is handled)
     // the top, from the top: the date and funds row (drawn at the windows' scale), at _ts the menu bar's titles and
     // the toolbar's buttons, then the status line and the speed (at the windows' scale again)
@@ -261,7 +265,8 @@ private:
     // The build modes use one compact picker button over the map's top-left corner. It shows the active mode's
     // icon and a dropdown arrow; the opened menu lists all four modes with their translated names.
     Rect BuildModePickerCell() const;
-    bool PickerAtBottom() const { return _phone && _buildActive && _panelTop; } // the phone's arrow panel has the top
+    // an upright phone's arrow panel takes the whole top; on its side there is room beside it for the picker
+    bool PickerAtBottom() const { return PhonePortrait() && _buildActive && _panelTop; }
     Rect BuildModeMenuBox() const;
     Rect BuildModeMenuRow(int slot) const;
     int BuildModeMenuModeAt(int x, int y) const;
@@ -384,10 +389,10 @@ private:
     bool PhonePathStartAllowed(int x, int y) const;
     void MovePhoneHighlight(int x, int y, bool settleStart);
     void BeginPhonePath(int px, int py);
-    void PhoneShapeTap(int px, int py); // tap start, adjust with arrows, tap endpoint to build
+    void PhoneShapeTap(int px, int py); // tap the start, then taps, drags or arrows move the end; the tick builds
     void CommitPhonePath();
     void DropPhonePath(); // the pending path, its arrow panel and its UNDO go away (another mode or tool)
-    bool _phoneShapeReleaseCommit = false; // second phone-path press: build when that press is released
+    bool _phoneEndHeld = false;            // a press that moves the phone path's end is held: dragging goes on moving it
     bool _phonePathPanning = false;        // a map pan/pinch owns the current touch
     bool _phonePathStartSet = false;       // the start anchor is on a usable tile (not still sitting on an obstacle)
     int _phonePathAnchorX = -1, _phonePathAnchorY = -1; // last endpoint deliberately chosen by a press, arrow, or Undo
@@ -407,7 +412,10 @@ private:
     Rect PlantPanel() const;
     Rect PlantButton(int k) const;     // 0 PLANT, 1 CANCEL, 2..5 arrows left, up, down, right
     Rect BuildPanel() const;
-    Rect BuildButton(int k) const;     // 0 DONE, 2..5 arrows
+    int BuildPanelRowWidth() const;    // what the arrows, a path's tick, UNDO and DONE need side by side
+    bool BuildPanelTall() const;       // UNDO and DONE under the arrows, when one row is too narrow for their words
+    bool PhonePathReady() const;       // the pending phone path can be built
+    Rect BuildButton(int k) const;     // 0 DONE, 1 UNDO, 2..5 arrows, 6 the tick (a phone path's; else no size)
     bool PlantMarkCells(int& x, int& y, int& w, int& h) const;
     bool PlantMark(SDL_Rect& r, std::string& why); // the marked cells on the screen; false with the reason when not possible
     bool OnPlantMark(int px, int py) const;        // window pixels
@@ -415,6 +423,7 @@ private:
     void DrawMarkFrame(const SDL_Rect& r, bool ok);
     void DrawPanelBox(const Rect& p);
     void DrawPanelButton(const Rect& b, const std::string& label, bool enabled);
+    void DrawPanelTick(const Rect& b, bool enabled);
     void DrawPanelArrow(const Rect& b, int dir, bool held);
     void ArrowStep(int dir);
     void PanelRepeat();

@@ -490,13 +490,17 @@ void GameUi::DrawPhoneBars()
     // summary is more important during that gesture and still fits the narrow phone bar with the extra room.
     const bool shapeSummary = _shapeDrag && !_shapeSuppressed && !_shapePath.empty();
     const int sx = bw - 5 - Gfx::SmallTextWidth(speed);
-    if (!shapeSummary)
-        _g.SmallText(sx, sy + 2, speed, kNavy);
     std::string text = StatusText();
     if (text.empty())
         text = Tr("Messages"); // (no tool: the line still opens the messages)
-    const std::string suffix = shapeSummary ? "" : " >";
-    const int room = shapeSummary ? bw - 8 : sx - 10;
+    // Freeform's cost of the marked tile stays as long as the mark does: the speed goes only when they do not both fit
+    int cx = -1, cy = -1;
+    const bool freeform = _tool != Tool::None && StatusCell(cx, cy) && FreeformSummary(cx, cy) && text == ToolCostText(cx, cy);
+    const bool wholeRow = shapeSummary || (freeform && Gfx::SmallTextWidth(text + " >") > sx - 10);
+    if (!wholeRow)
+        _g.SmallText(sx, sy + 2, speed, kNavy);
+    const std::string suffix = wholeRow ? "" : " >";
+    const int room = wholeRow ? bw - 8 : sx - 10;
     if (Gfx::SmallTextWidth(text + suffix) > room)
     {
         while (!text.empty() && Gfx::SmallTextWidth(text + ".." + suffix) > room)

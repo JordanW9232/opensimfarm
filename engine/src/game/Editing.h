@@ -18,7 +18,7 @@ enum class Tool
 };
 
 // How a line tool is placed. Freeform is the original click / drag behavior; Straight goes from the pressed tile to
-// the released tile along the shortest path, using the fewest turns when lengths tie; Fill builds every tile in the
+// the released tile along the shortest path, using the fewest turns, then the lowest price, when lengths tie; Fill builds every tile in the
 // rectangle whose opposite corners are the pressed and released tiles; Outline builds only that rectangle's perimeter.
 enum class BuildMode
 {
@@ -30,12 +30,13 @@ bool BuildModeAvailable(Tool tool); // Paved Road, Dirt Road, Fence, Ditch, Tree
 // -1 means the tool cannot be placed there. The planner uses these as walls; it does not spend or change the state.
 int BuildCellCost(const GameState& s, Simulation& sim, Tool tool, int x, int y, int param = 0);
 // Alternate modes pass through a tile already holding what the selected tool builds: an existing paved or dirt
-// road piece (or a road bridge) for either road tool, fence, ditch pieces (or a ditch's bridge), or tree.
+// road piece (or a road bridge or a gate) for either road tool, fence or its gate, ditch pieces (or a ditch's bridge or
+// valve), or tree.
 // Such a tile is skipped: it is not placed again, changed, or charged for.
 bool BuildShapeTileSkipped(const GameState& s, Tool tool, int x, int y);
 
 // A route from the pressed cell to the released cell, both ends included. It prefers the shortest path; among
-// equally short paths it takes the fewest turns, then turns as far from the start as possible.
+// equally short paths it takes the fewest turns, then the lowest price, then turns as far from the start as possible.
 struct BuildPath
 {
     std::vector<std::pair<int, int>> cells;

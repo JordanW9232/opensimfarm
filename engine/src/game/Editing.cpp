@@ -708,11 +708,11 @@ bool BuildShapeTileSkipped(const GameState& s, Tool tool, int x, int y)
     {
     case Tool::PavedRoad:
     case Tool::DirtRoad:
-        return kPaved.Has(id) || kDirt.Has(id) || kBridge.Has(id);
+        return kPaved.Has(id) || kDirt.Has(id) || kBridge.Has(id) || kGate.Has(id); // roads run through a gate
     case Tool::Fence:
-        return kFence.Has(id);
+        return kFence.Has(id) || kGate.Has(id);
     case Tool::Ditch:
-        return kDitchEmpty.Has(id) || kDitchFull.Has(id) || kBridge.Has(id);
+        return kDitchEmpty.Has(id) || kDitchFull.Has(id) || kBridge.Has(id) || kValve.Has(id);
     case Tool::Trees:
         return kTrees.Has(id);
     default:
@@ -765,17 +765,18 @@ namespace {
 
 struct BuildQueueItem
 {
-    int turns, firstTurn, steps, state;
+    int turns, price, firstTurn, steps, state;
 };
 
 struct BuildQueueWorse
 {
-    // The shortest path wins even if it needs more turns. Among equally short paths take the fewest turns, then keep
-    // the first turn furthest from the start. Remaining ties keep the lower direction / cell index.
+    // The shortest path wins even if it needs more turns. Among equally short paths take the fewest turns, then the
+    // lowest price (so that saving on a tree never makes a path zigzag), then keep the first turn furthest from the start. Remaining ties keep the lower direction / cell index.
     bool operator()(const BuildQueueItem& a, const BuildQueueItem& b) const
     {
         if (a.steps != b.steps) return a.steps > b.steps;
         if (a.turns != b.turns) return a.turns > b.turns;
+        if (a.price != b.price) return a.price > b.price;
         if (a.firstTurn != b.firstTurn) return a.firstTurn < b.firstTurn;
         return a.state > b.state;
     }
@@ -805,41 +806,47 @@ static BuildPath PlanPath(const GameState& s, Simulation& sim, Tool tool, int sx
         result.cells.emplace_back(sx, sy);
         return result;
     }
+    // a skipped tile is free, and one that cannot be built on (only in a preview) has no price
+    auto priceOf = [&](int x, int y) {
+        return BuildShapeTileSkipped(s, tool, x, y) ? 0 : std::max(0, BuildCellCost(s, sim, tool, x, y, param));
+    };
 
     // East, west, south, north (also the deterministic final tie-break order).
     static const int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
     const int n = s.world.size, total = n * n * 4, INF = std::numeric_limits<int>::max() / 4, NONE = -INF;
     auto stateId = [n](int x, int y, int dir) { return ((y * n + x) * 4) + dir; };
-    std::vector<int> bestTurns(static_cast<size_t>(total), INF), bestFirst(static_cast<size_t>(total), NONE),
+    std::vector<int> bestTurns(static_cast<size_t>(total), INF), bestPrice(static_cast<size_t>(total), INF), bestFirst(static_cast<size_t>(total), NONE),
         bestSteps(static_cast<size_t>(total), INF), parent(static_cast<size_t>(total), -1);
     std::priority_queue<BuildQueueItem, std::vector<BuildQueueItem>, BuildQueueWorse> open;
-    auto better = [&](int turns, int first, int steps, int state) {
+    auto better = [&](int turns, int price, int first, int steps, int state) {
         if (steps != bestSteps[state]) return steps < bestSteps[state];
         if (turns != bestTurns[state]) return turns < bestTurns[state];
+        if (price != bestPrice[state]) return price < bestPrice[state];
         return first > bestFirst[state];
     };
-    auto push = [&](int x, int y, int dir, int turns, int first, int steps, int from) {
-        const int state = stateId(x, y, dir);
-        if (!better(turns, first, steps, state))
+    auto push = [&](int x, int y, int dir, int turns, int priceBefore, int first, int steps, int from) {
+        const int state = stateId(x, y, dir), price = priceBefore + priceOf(x, y);
+        if (!better(turns, price, first, steps, state))
             return;
         bestTurns[state] = turns;
+        bestPrice[state] = price;
         bestFirst[state] = first;
         bestSteps[state] = steps;
         parent[state] = from;
-        open.push({ turns, first, steps, state });
+        open.push({ turns, price, first, steps, state });
     };
 
     for (int dir = 0; dir < 4; ++dir)
     {
         const int x = sx + dx[dir], y = sy + dy[dir];
         if (s.world.In(x, y) && usable(x, y))
-            push(x, y, dir, 0, -1, 1, -2);
+            push(x, y, dir, 0, 0, -1, 1, -2);
     }
     while (!open.empty())
     {
         const BuildQueueItem cur = open.top();
         open.pop();
-        if (cur.turns != bestTurns[cur.state] || cur.firstTurn != bestFirst[cur.state] || cur.steps != bestSteps[cur.state])
+        if (cur.turns != bestTurns[cur.state] || cur.price != bestPrice[cur.state] || cur.firstTurn != bestFirst[cur.state] || cur.steps != bestSteps[cur.state])
             continue;
         const int cell = cur.state / 4, dir = cur.state % 4, x = cell % n, y = cell / n;
         if (x == tx && y == ty)
@@ -866,7 +873,7 @@ static BuildPath PlanPath(const GameState& s, Simulation& sim, Tool tool, int sx
                 continue;
             const int turns = cur.turns + (nextDir != dir ? 1 : 0);
             const int first = nextDir != dir && cur.firstTurn < 0 ? cur.steps : cur.firstTurn;
-            push(nx, ny, nextDir, turns, first, cur.steps + 1, cur.state);
+            push(nx, ny, nextDir, turns, cur.price, first, cur.steps + 1, cur.state);
         }
     }
     return result;
@@ -1205,6 +1212,71 @@ int BuildModeSelfTest()
           "the shown cost counts a bridge tile at the bridge price");
     check(BuildShapePrices(wall, wallSim, Tool::PavedRoad, roadRow) == Prices{ { 30, 5 } },
           "the shown cost leaves out a skipped tile");
+
+    {
+        std::printf("-- build modes: gates and valves are passed over\n");
+        GameState pen;
+        ground(pen);
+        Simulation penSim(pen);
+        const BuildPath ring = PlanOutlinePreview(pen, 10, 10, 16, 16);
+        for (const auto& [x, y] : ring.cells)
+            if (y != 16) // three sides of the pen
+                ApplyTool(pen, penSim, Tool::Fence, x, y);
+        const bool gate = ApplyTool(pen, penSim, Tool::Gate, 13, 10).ok;
+        const int gateTile = pen.world.At(13, 10).BaseTile();
+        check(gate && CanBuildStraightPath(pen, penSim, Tool::Fence, ring) &&
+                  BuildShapePrices(pen, penSim, Tool::Fence, ring.cells) == Prices{ { 50, 7 } },
+              "a fence Outline closes a pen that has a gate, and only the missing side is paid for");
+        for (const auto& [x, y] : ring.cells)
+            if (!BuildShapeTileSkipped(pen, Tool::Fence, x, y))
+                ApplyTool(pen, penSim, Tool::Fence, x, y);
+        check(pen.world.At(13, 10).BaseTile() == gateTile, "the gate stays as it was");
+        const BuildPath through = PlanBuildPath(pen, penSim, Tool::PavedRoad, 13, 7, 13, 13);
+        check(through.cells.size() == 7 && CanBuildStraightPath(pen, penSim, Tool::PavedRoad, through) &&
+                  BuildShapePrices(pen, penSim, Tool::PavedRoad, through.cells) == Prices{ { 30, 6 } },
+              "a road goes straight through the gate, which costs nothing");
+        const BuildPath beside = PlanBuildPath(pen, penSim, Tool::PavedRoad, 12, 7, 12, 13);
+        check(beside.cells.size() == 9, "a road that meets the fence goes round through the gate");
+
+        GameState water;
+        ground(water);
+        Simulation waterSim(water);
+        for (int x = 10; x < 15; ++x)
+            ApplyTool(water, waterSim, Tool::Ditch, x, 10);
+        const bool valve = ApplyTool(water, waterSim, Tool::Valve, 12, 10).ok;
+        const int valveTile = water.world.At(12, 10).BaseTile();
+        const BuildPath row = PlanBuildPath(water, waterSim, Tool::Ditch, 10, 10, 18, 10);
+        check(valve && row.cells.size() == 9 && CanBuildStraightPath(water, waterSim, Tool::Ditch, row) &&
+                  BuildShapePrices(water, waterSim, Tool::Ditch, row.cells) == Prices{ { 80, 4 } } &&
+                  CanBuildStraightPath(water, waterSim, Tool::Ditch, PlanFillPreview(water, 10, 10, 18, 10)),
+              "a ditch is made longer straight over its valve");
+        for (const auto& [x, y] : row.cells)
+            if (!BuildShapeTileSkipped(water, Tool::Ditch, x, y))
+                ApplyTool(water, waterSim, Tool::Ditch, x, y);
+        check(water.world.At(12, 10).BaseTile() == valveTile, "the valve stays as it was");
+
+        std::printf("-- build modes: equally short routes\n");
+        GameState trees;
+        ground(trees);
+        trees.scalars["opt_autodoze"] = 1;
+        for (int x = 11; x <= 20; ++x)
+            trees.world.At(x, 10).base = 131;
+        Simulation treesSim(trees);
+        auto total = [&](const BuildPath& p) {
+            int sum = 0;
+            for (const auto& [price, n] : BuildShapePrices(trees, treesSim, Tool::PavedRoad, p.cells))
+                sum += price * n;
+            return sum;
+        };
+        const BuildPath corner = PlanBuildPath(trees, treesSim, Tool::PavedRoad, 10, 10, 20, 15);
+        check(corner.cells.size() == 16 && turns(corner.cells) == 1 && total(corner) == 480,
+              "with one turn either way the cheaper corner wins");
+        for (int y = 11; y <= 15; ++y)
+            trees.world.At(15, y).base = 131;
+        trees.world.At(13, 15).base = 131;
+        const BuildPath neat = PlanBuildPath(trees, treesSim, Tool::PavedRoad, 10, 11, 14, 15);
+        check(neat.cells.size() == 9 && turns(neat.cells) == 1, "saving on a tree never adds a turn");
+    }
     bool applied = !dozed.cells.empty();
     for (const auto& [x, y] : dozed.cells)
     {

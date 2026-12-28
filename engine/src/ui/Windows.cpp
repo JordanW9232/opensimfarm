@@ -3023,12 +3023,18 @@ int MapWindowUiSelfTest()
             const Rect b = ui.UndoButtonBox();
             tap(b.x + b.w / 2, b.y + b.h / 2);
         };
+        auto tick = [&] {
+            const Rect b = ui.BuildButtonBox(6);
+            tap(b.x + b.w / 2, b.y + b.h / 2);
+        };
         tap(100, 220);
         check(ui.CurrentBuildMode() == BuildMode::Fill && ui.ShapeDragActive(), "a tap on the farm starts a Fill path");
         tap(180, 220);
+        tick();
         const int one = roads();
         tap(100, 300);
         tap(180, 300);
+        tick();
         const int two = roads();
         tap(100, 380);
         check(one > 1 && two > one && ui.ShapeTileCount() == 1, "two paths are built and a third is started");
@@ -3044,6 +3050,28 @@ int MapWindowUiSelfTest()
                   down.y > farm.y + farm.h * 2 / 3 && down.y + down.h <= farm.y + farm.h,
               "the mode button goes to the bottom-right corner when the arrow panel goes to the top");
         check(menu.y + menu.h == down.y && menu.y >= farm.y, "its menu opens upwards there and stays on the farm");
+        bool stays = true, beside = true;
+        for (const auto& [w, h] : { std::pair<int, int>{ 568, 320 }, { 640, 360 }, { 800, 500 }, { 844, 390 }, { 1136, 640 }, { 1334, 750 }, { 1920, 1080 }, { 2532, 1170 } })
+        {
+            ui.SetScreenSize(w, h);
+            const Rect land = ui.MapRect();
+            ui.PlaceTouchPanel({ land.x + land.w / 2, land.y + land.h - 20, 16, 16 });
+            const Rect top = ui.ModePickerBox(), list = ui.ModeMenuBox();
+            stays = stays && ui.UndoButtonBox().y < land.y + land.h / 3 && top.y < land.y + land.h / 3 && list.y == top.y + top.h;
+            for (int k = 0; k < 7; ++k)
+            {
+                const Rect b = ui.BuildButtonBox(k);
+                if (b.x + b.w > top.x || b.x + b.w > list.x)
+                {
+                    beside = false;
+                    std::printf("     %d x %d: the panel's button %d ends at %d, the mode button starts at %d\n", w, h, k, b.x + b.w, std::min(top.x, list.x));
+                }
+            }
+        }
+        check(stays, "on its side the mode button stays at the top right, above its menu, wherever the panel is");
+        check(beside, "and the arrow panel lies beside it, not under it");
+        ui.SetScreenSize(360, 640);
+        ui.PlaceTouchPanel({ 180, farm.y + farm.h - 20, 16, 16 });
         tap(down.x + 8, down.y + 8);
         tap(menu.x + menu.w / 2, menu.y + 8);
         check(ui.CurrentBuildMode() == BuildMode::Freeform && ui.ModePickerBox().y == up.y,
@@ -3059,6 +3087,251 @@ int MapWindowUiSelfTest()
             send(ui, SDL_MOUSEBUTTONUP, x, 620);
         }
         check(ui.CurrentTool() == Tool::Bulldoze && !ui.ShapeDragActive(), "choosing the bulldozer drops the road's path");
+    }
+    {
+        GameState arrowState;
+        arrowState.ResizeMap(kOriginalMapSize);
+        for (int x = 0; x < arrowState.world.size; ++x)
+            for (int y = 0; y < arrowState.world.size; ++y)
+                arrowState.world.At(x, y).base = 15;
+        arrowState.items.assign(512 * 12, 0);
+        arrowState.structures.assign(127 * 70, 0);
+        arrowState.cash = 1000000;
+        Simulation arrowSim(arrowState);
+        arrowSim.SetSpeed(Speed::Normal);
+        MapView arrowView;
+        arrowView.SetWorld(&arrowState.world);
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&arrowState, &arrowSim, &arrowView);
+        std::printf("-- phone: the arrows start a path only on a tile that would be built\n");
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 110); // Paved Road, then Straight, before the phone layout takes over
+        send(ui, SDL_MOUSEBUTTONUP, 12, 110);
+        SDL_Event e{};
+        e.type = SDL_KEYDOWN;
+        e.key.keysym.sym = SDLK_2;
+        e.key.keysym.mod = KMOD_SHIFT;
+        ui.HandleEvent(e);
+        ui.SetPhone(true);
+        ui.SetScreenSize(360, 640);
+        auto tap = [&](int x, int y) {
+            send(ui, SDL_MOUSEBUTTONDOWN, x, y);
+            send(ui, SDL_MOUSEBUTTONUP, x, y);
+        };
+        auto press = [&](int k) { // 0 DONE, 1 UNDO, 2 left, 3 up, 4 down, 5 right, 6 the tick
+            const Rect b = ui.BuildButtonBox(k);
+            tap(b.x + b.w / 2, b.y + b.h / 2);
+        };
+        int sx = 0, sy = 0, ex = 0, ey = 0;
+        const bool on = arrowView.CellAt(100, 300, sx, sy) && arrowView.CellAt(180, 300, ex, ey) && sy == ey && ex > sx + 1;
+        auto road = [&](int x, int y) { return BuildShapeTileSkipped(arrowState, Tool::PavedRoad, x, y); };
+        auto at = [&](int x, int y) { return ui.MarkedTile() == std::pair<int, int>(x, y); };
+        tap(100, 300);
+        const auto before = arrowState.cash;
+        tap(180, 300);
+        check(on && !road(sx, sy) && !road(ex, ey) && arrowState.cash == before && at(ex, ey) &&
+                  ui.ShapeTileCount() == static_cast<size_t>(ex - sx + 1),
+              "a second touch only moves the path's end there");
+        tap(140, 300);
+        const auto nearer = ui.MarkedTile();
+        check(!road(sx, sy) && nearer.first > sx && nearer.first < ex && ui.ShapeTileCount() == static_cast<size_t>(nearer.first - sx + 1),
+              "another touch moves it again, from the same start");
+        send(ui, SDL_MOUSEMOTION, 60, 300);
+        check(ui.MarkedTile() == nearer, "a pointer that is not pressed leaves the end alone");
+        send(ui, SDL_MOUSEBUTTONDOWN, 140, 300);
+        send(ui, SDL_MOUSEMOTION, 180, 300);
+        check(at(ex, ey), "a held touch drags the end along");
+        send(ui, SDL_MOUSEBUTTONUP, 180, 300);
+        check(!road(sx, sy) && arrowState.cash == before && ui.ShapeDragActive(), "and letting go builds nothing");
+        press(6);
+        check(road(sx, sy) && road(ex, ey) && !ui.ShapeDragActive() && at(ex, ey), "a path is built and its end stays marked");
+        press(5);
+        check(!ui.ShapeDragActive() && ui.ShapeTileCount() == 0 && at(ex + 1, ey), "an arrow from the built end only moves the mark");
+        press(5);
+        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(ex + 2, ey), "the next arrow starts a path on the bare tile");
+        press(2);
+        press(2);
+        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(ex, ey), "a path already started can go over a road");
+        press(1);
+        check(!road(sx, sy) && !road(ex, ey) && at(sx, sy), "UNDO takes the built path back and marks its start");
+        press(5);
+        check(ui.ShapeTileCount() == 2 && at(sx + 1, sy), "from that bare start an arrow starts a path");
+        press(0); // no path, no mark
+        arrowState.world.At(sx, sy).base = 150;
+        arrowState.world.At(sx + 1, sy).base = 150;
+        tap(100, 300);
+        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 1, "touching a road still starts a path there");
+        press(5);
+        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(sx + 1, sy), "and the arrows go on with it");
+        tap(180, 300);
+        check(!road(ex, ey) && ui.ShapeDragActive() && at(ex, ey), "a second touch moves its end");
+        press(6);
+        check(road(ex, ey) && !ui.ShapeDragActive(), "and the tick builds it");
+        press(1);
+        check(at(sx, sy) && road(sx, sy) && !road(ex, ey), "UNDO marks the old road the path started on");
+        press(5);
+        check(!ui.ShapeDragActive() && at(sx + 1, sy), "from there an arrow only moves the mark");
+        press(5);
+        check(!ui.ShapeDragActive() && at(sx + 2, sy), "along the whole old road");
+        press(5);
+        check(ui.ShapeTileCount() == 2 && at(sx + 3, sy), "until it is on bare ground");
+        press(0);
+        int tx = 0, ty = 0;
+        const bool below = arrowView.CellAt(100, 340, tx, ty) && ty > sy;
+        tap(100, 340); // a one-tile path beside a tree
+        press(6);
+        arrowState.world.At(tx + 1, ty).base = 131; // AutoDoze is off
+        press(5);
+        check(below && road(tx, ty) && !ui.ShapeDragActive() && at(tx + 1, ty), "from a built tile an arrow moves the mark onto a tree");
+        press(5);
+        check(!ui.ShapeDragActive() && ui.ShapeTileCount() == 0 && at(tx + 2, ty), "from the tree an arrow only moves the mark too");
+        press(5);
+        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(tx + 3, ty), "and from the bare tile after it a path starts");
+
+        std::printf("-- phone: the tick builds the path the arrows chose\n");
+        auto roads = [&] {
+            int n = 0;
+            for (int x = 0; x < arrowState.world.size; ++x)
+                for (int y = 0; y < arrowState.world.size; ++y)
+                    n += road(x, y);
+            return n;
+        };
+        auto clear = [&] {
+            press(0);
+            for (int x = 0; x < arrowState.world.size; ++x)
+                for (int y = 0; y < arrowState.world.size; ++y)
+                    arrowState.world.At(x, y).base = 15;
+        };
+        clear();
+        tap(100, 300);
+        press(5);
+        press(5);
+        const auto rich = arrowState.cash;
+        press(6);
+        check(roads() == 3 && rich - arrowState.cash == 90 && at(sx + 2, sy) && !ui.ShapeDragActive(), "the tick builds the path");
+        press(6);
+        check(roads() == 3 && at(sx + 2, sy), "with no path pending it builds nothing");
+        press(5);
+        press(5);
+        press(6);
+        check(roads() == 5 && at(sx + 4, sy), "and the arrows go on from the path's end for the next one");
+        press(5);
+        press(5);
+        check(ui.ShapeTileCount() == 2, "a third path is pending");
+        press(0);
+        check(roads() == 5 && ui.ShapeTileCount() == 0, "DONE still drops the pending path");
+        tap(100, 300); // (the panel is back for clear's DONE)
+        clear();
+        for (int y = 0; y < arrowState.world.size; ++y)
+            arrowState.world.At(sx + 1, y).base = 131; // trees all the way across
+        tap(100, 300);
+        press(5);
+        press(5);
+        press(6);
+        check(roads() == 0 && ui.ShapeDragActive() && ui.ShapeTileCount() == 3, "a blocked path is not built and stays to be changed");
+
+        std::printf("-- phone: UNDO spends nothing it should not\n");
+        clear();
+        tap(100, 300);
+        tap(180, 300);
+        press(6);
+        const int length = roads();
+        arrowState.cash = 25 * length - 1;
+        press(1);
+        check(length == ex - sx + 1 && roads() == length && arrowState.cash == 25 * length - 1,
+              "UNDO without the money for the whole path changes nothing");
+        arrowState.cash = 25 * length;
+        press(1);
+        check(roads() == 0 && arrowState.cash == 0, "and works once there is enough");
+        arrowState.cash = 1000000;
+        tap(180, 340);
+        check(roads() == 0 && arrowState.cash == 1000000 && ui.ShapeDragActive() && ui.ShapeTileCount() == 1 && at(ex, ty),
+              "a tap after UNDO only chooses a new start");
+        tap(100, 340);
+        press(6);
+        check(roads() == length, "and the next path is built from there");
+
+        std::printf("-- phone: the arrow panel's buttons\n");
+        bool apart = true, inside = true, fits = true, landscape = true, oneRow = false, twoRows = false;
+        for (const char* language : { "en", "es_ES", "pt_BR" })
+        {
+            SetLanguage(language);
+            for (const auto& [w, h] : { std::pair<int, int>{ 320, 568 }, { 360, 640 }, { 390, 844 }, { 1080, 2200 }, { 1170, 2300 }, { 844, 390 }, { 1136, 640 }, { 1334, 750 }, { 1688, 780 }, { 2400, 1080 } })
+            {
+                ui.SetScreenSize(w, h);
+                const Rect farm = ui.MapRect();
+                std::vector<Rect> boxes;
+                for (int k = 0; k < 7; ++k)
+                    boxes.push_back(ui.BuildButtonBox(k));
+                const int f = boxes[2].h / 24;
+                for (size_t i = 0; i < boxes.size(); ++i)
+                {
+                    const Rect& a = boxes[i];
+                    inside = inside && a.w > 0 && a.x >= farm.x && a.x + a.w <= farm.x + farm.w && a.y >= farm.y && a.y + a.h <= farm.y + farm.h;
+                    for (size_t j = i + 1; j < boxes.size(); ++j)
+                    {
+                        const Rect& b = boxes[j];
+                        apart = apart && (a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+                    }
+                }
+                fits = fits && Gfx::SmallTextWidth(Tr("DONE")) * f + 4 * f <= boxes[0].w && Gfx::SmallTextWidth(Tr("UNDO")) * f + 4 * f <= boxes[1].w;
+                landscape = landscape && (w < h || boxes[0].y == boxes[2].y);
+                (boxes[0].y > boxes[2].y ? twoRows : oneRow) = true;
+            }
+        }
+        SetLanguage("en");
+        ui.SetScreenSize(360, 640);
+        check(apart && inside, "the arrows, the tick, UNDO and DONE lie apart and on the farm on every screen");
+        check(fits, "their words fit in English, Spanish and Portuguese");
+        check(oneRow && twoRows, "in one row where there is room, else in two");
+        check(landscape, "and always in one row on its side");
+
+        std::printf("-- phone: Freeform's UNDO\n");
+        clear();
+        const Rect picker = ui.ModePickerBox();
+        tap(picker.x + 8, picker.y + 8);
+        const Rect modes = ui.ModeMenuBox();
+        tap(modes.x + modes.w / 2, modes.y + 8);
+        check(ui.CurrentBuildMode() == BuildMode::Freeform && ui.BuildButtonBox(6).w == 0, "Freeform has no tick: its arrows build as they go");
+        tap(100, 300);
+        apart = inside = fits = landscape = true;
+        for (const char* language : { "en", "es_ES", "pt_BR" })
+        {
+            SetLanguage(language);
+            for (const auto& [w, h] : { std::pair<int, int>{ 320, 568 }, { 360, 640 }, { 390, 844 }, { 1080, 2200 }, { 1170, 2300 }, { 844, 390 }, { 1136, 640 }, { 1334, 750 }, { 1688, 780 }, { 2400, 1080 } })
+            {
+                ui.SetScreenSize(w, h);
+                const Rect farm = ui.MapRect();
+                std::vector<Rect> boxes;
+                for (int k = 0; k < 6; ++k)
+                    boxes.push_back(ui.BuildButtonBox(k));
+                const int f = boxes[2].h / 24;
+                for (size_t i = 0; i < boxes.size(); ++i)
+                {
+                    const Rect& a = boxes[i];
+                    inside = inside && a.w > 0 && a.x >= farm.x && a.x + a.w <= farm.x + farm.w && a.y >= farm.y && a.y + a.h <= farm.y + farm.h;
+                    for (size_t j = i + 1; j < boxes.size(); ++j)
+                    {
+                        const Rect& b = boxes[j];
+                        apart = apart && (a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+                    }
+                }
+                fits = fits && Gfx::SmallTextWidth(Tr("DONE")) * f + 4 * f <= boxes[0].w && Gfx::SmallTextWidth(Tr("UNDO")) * f + 4 * f <= boxes[1].w;
+                landscape = landscape && (w < h || boxes[0].y == boxes[2].y);
+            }
+        }
+        SetLanguage("en");
+        ui.SetScreenSize(360, 640);
+        check(apart && inside, "the arrows, UNDO and DONE lie apart and on the farm on every screen");
+        check(fits, "UNDO and DONE fit their buttons in English, Spanish and Portuguese");
+        check(landscape, "and all are in one row on its side");
+        press(5);
+        arrowState.cash = 24;
+        press(1);
+        check(roads() == 2 && arrowState.cash == 24 && at(sx + 1, sy), "without the money UNDO changes nothing");
+        arrowState.cash = 25;
+        press(1);
+        check(roads() == 1 && arrowState.cash == 0 && !road(sx + 1, sy), "and takes the same tile back once there is enough");
     }
     {
         GameState hoverState;
@@ -3180,14 +3453,41 @@ int MapWindowUiSelfTest()
             touchState.world.At(qx, qy).base = 15;
             check(cells && touch.StatusText() == "Paved Road  Cost: 30", "phone: no marked tile shows the plain price");
             if (straight)
+            {
                 tap(100, 320);
-            check(tap(180, 320) == "Bridge  Cost: 40" && touchState.world.At(px, py).base == 172,
+                tap(180, 320);
+                const Rect tick = touch.BuildButtonBox(6);
+                tap(tick.x + tick.w / 2, tick.y + tick.h / 2);
+            }
+            else
+                tap(180, 320);
+            check(touch.StatusText() == (straight ? "Bridge  Cost: 40" : "Freeform  40x1=40") && touchState.world.At(px, py).base == 172,
                   straight ? "phone: a Straight path that ends in a new bridge shows Bridge" : "phone: the marked tile is the bridge just built");
+            touch.SetScreenSize(640, 360);
+            check(touch.StatusText() == (straight ? "Bridge  Mode: Straight  Cost: 40" : "Bridge  Mode: Freeform  Cost: 40"),
+                  "phone on its side: the marked tile has the desktop's text");
+            touch.SetScreenSize(360, 640);
             if (straight)
+            {
+                // a pending path: a bare tile, a tree to bulldoze and an old bridge that is passed over
+                const Rect done = touch.BuildButtonBox(0);
+                tap(done.x + done.w / 2, done.y + done.h / 2);
+                touchState.scalars["opt_autodoze"] = 1;
+                for (int x = std::min(px, qx); x <= std::max(px, qx); ++x)
+                    if (x != px)
+                        touchState.world.At(x, py).base = 15;
+                touchState.world.At(qx, qy).base = 131;
+                tap(100, 320);
+                const int n = std::abs(px - qx);
+                const std::string cost = "30x" + std::to_string(n) + "+25x1=" + std::to_string(30 * n + 25);
+                check(qy == py && n > 1 && tap(180, 320) == "Straight  " + cost, "phone: a pending path has the short text");
+                touch.SetScreenSize(640, 360);
+                check(touch.StatusText() == "Bridge  Mode: Straight  Cost: " + cost, "phone on its side: a pending path has the desktop's text");
                 continue;
-            check(tap(100, 320) == "Paved Road  Cost: 30", "phone: marking a road shows the road again");
+            }
+            check(tap(100, 320) == "Freeform  30x1=30", "phone: marking a road shows the road's price again");
             const auto cash = touchState.cash;
-            check(tap(180, 320) == "Bridge  Cost: 40" && touchState.cash == cash, "phone: marking a bridge already there shows Bridge, for free");
+            check(tap(180, 320) == "Freeform  40x1=40" && touchState.cash == cash, "phone: marking a bridge already there shows its price, for free");
         }
     }
     gfx.SetScale(1);

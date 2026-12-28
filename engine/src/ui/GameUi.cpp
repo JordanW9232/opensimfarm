@@ -742,6 +742,11 @@ bool GameUi::StatusCell(int& cx, int& cy)
            !MapControlAt(_lastMx, _lastMy) && _ctx.view->CellAt(_lastPx, _lastPy, cx, cy);
 }
 
+bool GameUi::FreeformSummary(int cx, int cy) const
+{
+    return PhonePortrait() && BuildModeAvailable(_tool) && _buildMode == BuildMode::Freeform && _ctx.state->world.In(cx, cy);
+}
+
 std::string GameUi::ToolCostText(int cx, int cy) const
 {
     const ToolInfo& info = GetToolInfo(_tool);
@@ -750,11 +755,16 @@ std::string GameUi::ToolCostText(int cx, int cy) const
     if (_buildMode != BuildMode::Freeform && BuildShapeTileSkipped(*_ctx.state, _tool, cx, cy))
         offer.bulldoze = 0;
     const char* name = offer.bridge ? Tr("Bridge") : Tr(info.name);
+    const char* modeName = Tr(kBuildModeNames[static_cast<int>(_buildMode)]);
+    if (FreeformSummary(cx, cy))
+        return std::string(modeName) + "  " + std::to_string(offer.cost) + "x1" +
+               (offer.bulldoze ? "+" + std::to_string(offer.bulldoze) + "x1" : std::string()) + "=" +
+               std::to_string(offer.cost + offer.bulldoze);
     std::string cost = std::to_string(offer.cost);
     if (offer.bulldoze)
         cost += "+" + std::to_string(offer.bulldoze) + "=" + std::to_string(offer.cost + offer.bulldoze);
-    if (BuildModeAvailable(_tool) && !_phone) // the phone's row is narrow, and its picker shows the mode
-        return TrF("{0}  Mode: {1}  Cost: {2}", name, Tr(kBuildModeNames[static_cast<int>(_buildMode)]), cost);
+    if (BuildModeAvailable(_tool) && !PhonePortrait()) // the upright phone's row is narrow, and its picker shows the mode
+        return TrF("{0}  Mode: {1}  Cost: {2}", name, modeName, cost);
     return TrF("{0}  Cost: {1}", name, cost);
 }
 
@@ -764,7 +774,7 @@ std::string GameUi::StatusText()
     std::string text;
     if (!_ctx.state || !_ctx.sim)
         return text;
-    const bool showMode = BuildModeAvailable(_tool) && !_phone; // the phone's row is narrow, and its picker shows the mode
+    const bool showMode = BuildModeAvailable(_tool) && !_phone; // under the mouse, which a phone has not
     const char* modeName = Tr(kBuildModeNames[static_cast<int>(_buildMode)]);
     if (_shapeDrag && !_shapeSuppressed && !_shapePath.empty())
     {
@@ -784,10 +794,11 @@ std::string GameUi::StatusText()
             total += static_cast<long long>(price) * n;
             terms += (terms.empty() ? "" : "+") + std::to_string(price) + "x" + std::to_string(n);
         }
-        if (_phone && PhonePathMode())
+        if (PhonePortrait())
         {
-            // The phone has only a narrow single-line status row: keep the numbers together, and let the bars
+            // An upright phone has only a narrow single-line status row: keep the numbers together, and let the bars
             // temporarily hide the speed while a shape is being chosen. The cross on the map says where it is blocked.
+            // On its side there is room for the desktop's text.
             std::string text = std::string(modeName) + "  " + terms + "=" + std::to_string(total);
             if (!_shapeBuildable && !_shapeRefusal.empty())
                 text += "  " + _shapeRefusal;
@@ -1148,8 +1159,8 @@ int GameUi::BuildModeMenuWidth() const
 
 Rect GameUi::BuildModePickerCell() const
 {
-    // One compact button over the map: the desktop puts it at the top-left, the phone at the top-right, or at
-    // the bottom-right while the arrow / UNDO / DONE panel is at the map's top.
+    // One compact button over the map: the desktop puts it at the top-left, the phone at the top-right, or, held
+    // upright, at the bottom-right while the arrow / UNDO / DONE panel is at the map's top.
     // On the phone the icon part is a 32 x 32 toolbar button, scaled by _bs; a 16-unit arrow area extends it.
     const int k = BuildModePickerScale();
     const Rect map = MapRect();
@@ -1848,7 +1859,7 @@ void GameUi::UpdateShapePreview(int cx, int cy, bool force)
 void GameUi::CancelShapeDrag()
 {
     _shapeDrag = _shapeSuppressed = _shapeBuildable = false;
-    _phoneShapeReleaseCommit = false;
+    _phoneEndHeld = false;
     _phonePathStartSet = false;
     _shapeRefusal.clear();
     _shapePath.clear();
@@ -2899,11 +2910,16 @@ bool GameUi::LineTool() const
            _tool == Tool::Trees || _tool == Tool::Bulldoze;
 }
 
+static constexpr int kPanelArrowW = 22, kPanelGap = 3;
+
 Rect GameUi::TouchPanel(int h) const
 {
     const Rect m = MapRect();
     const int fs = FlightScale();
-    const int w = std::min(210, m.w / fs - 12); // (a phone in portrait is only about 216 units wide)
+    // (a phone in portrait is only about 216 units wide; elsewhere a translation's longer words may widen the row)
+    int w = std::min(_buildActive && !PhonePortrait() ? std::max(210, BuildPanelRowWidth()) : 210, m.w / fs - 12);
+    if (_phone && _side && _buildActive && BuildModeAvailable(_tool))
+        w = std::min(w, (BuildModePickerCell().x - m.x) / fs - 8); // the mode button stays beside it
     return { m.x / fs + 6, _panelTop ? m.y / fs + 6 : (m.y + m.h) / fs - h - 6, w, h };
 }
 
@@ -2923,9 +2939,9 @@ void GameUi::PhoneMapGesture(bool active)
     _phonePathPanning = active;
     if (!active || !_phone || !_buildActive || !PhonePathMode())
         return;
-    // Map panning/pinching wins over an in-progress phone endpoint drag: the second press cannot turn into a build
-    // while the map moves. Drop the release-to-build arm and restore the last deliberate endpoint.
-    _phoneShapeReleaseCommit = false;
+    // Map panning/pinching wins over an in-progress phone endpoint drag: the endpoint does not follow the finger
+    // while the map moves, and goes back to the last deliberate one.
+    _phoneEndHeld = false;
     if (_shapeDrag && _phonePathAnchorX >= 0)
     {
         _buildX = _phonePathAnchorX;
@@ -2981,7 +2997,7 @@ void GameUi::BeginPhonePath(int px, int py)
     _buildActive = true;
     _buildX = _phonePathAnchorX = cx;
     _buildY = _phonePathAnchorY = cy;
-    _phoneShapeReleaseCommit = false;
+    _phoneEndHeld = false;
     _phonePathPanning = false;
     _phonePathStartSet = PhonePathStartAllowed(cx, cy);
     _shapeDrag = true;
@@ -3009,21 +3025,19 @@ void GameUi::PhoneShapeTap(int px, int py)
     }
     if (!_phonePathStartSet)
     {
-        // The highlight was still on an obstacle. Pressing a usable tile settles it as the start only; a path is
-        // not armed from an obstacle, and this press does not immediately start building an endpoint from it.
-        _phoneShapeReleaseCommit = false;
+        // The highlight was still on an obstacle. Pressing a usable tile settles it as the start only.
+        _phoneEndHeld = false;
         MovePhoneHighlight(cx, cy, true);
         return;
     }
-    // A second press chooses the endpoint (or confirms the endpoint the arrows positioned). Do not build it yet:
-    // while the finger/button is down the pointer can still move the endpoint, and release commits the preview.
+    // Every later press only moves the endpoint, and goes on moving it while it is held; the panel's tick builds.
     MovePhoneHighlight(cx, cy, false);
-    _phoneShapeReleaseCommit = true;
+    _phoneEndHeld = true;
 }
 
 void GameUi::CommitPhonePath()
 {
-    _phoneShapeReleaseCommit = false;
+    _phoneEndHeld = false;
     if (!PhonePathMode() || !_buildActive || !_shapeDrag || _shapeSuppressed || !_shapeBuildable || _shapePath.empty())
     {
         if (_phone && _buildActive && _shapeDrag)
@@ -3056,20 +3070,45 @@ void GameUi::CommitPhonePath()
     _shapePath.clear();
 }
 
-Rect GameUi::BuildPanel() const { return TouchPanel(32); }
+int GameUi::BuildPanelRowWidth() const
+{
+    if (_tool == Tool::Bulldoze)
+        return 0; // DONE alone always fits
+    const int words = Gfx::SmallTextWidth(Tr("UNDO")) + Gfx::SmallTextWidth(Tr("DONE")) + 2 * 6; // some room around each
+    return 8 + (PhonePathMode() ? 5 : 4) * (kPanelArrowW + kPanelGap) + kPanelGap + words;
+}
+
+bool GameUi::BuildPanelTall() const { return TouchPanel(32).w < BuildPanelRowWidth(); }
+
+Rect GameUi::BuildPanel() const { return TouchPanel(BuildPanelTall() ? 60 : 32); }
+
+bool GameUi::PhonePathReady() const
+{
+    return PhonePathMode() && _buildActive && _shapeDrag && !_shapeSuppressed && _shapeBuildable && !_shapePath.empty();
+}
 
 Rect GameUi::BuildButton(int k) const
 {
     // four arrows, then UNDO and DONE (the bulldozer has nothing to take back: DONE takes both places)
     const Rect p = BuildPanel();
-    const int a = 22, gap = 3, rest = p.w - 8 - 4 * (a + gap);
-    const bool undo = _tool != Tool::Bulldoze;
-    if (k >= 2)
-        return { p.x + 4 + (a + gap) * (k - 2), p.y + 4, a, 24 };
-    const int x0 = p.x + 4 + 4 * (a + gap);
-    if (k == 1)
-        return undo ? Rect{ x0, p.y + 4, (rest - gap) / 2, 24 } : Rect{ 0, 0, 0, 0 };
-    return undo ? Rect{ x0 + (rest - gap) / 2 + gap, p.y + 4, rest - (rest - gap) / 2 - gap, 24 } : Rect{ x0, p.y + 4, rest, 24 };
+    const bool tall = BuildPanelTall();
+    const int gap = kPanelGap;
+    const int a = tall && !PhonePathMode() ? (p.w - 8 - 3 * gap) / 4 : kPanelArrowW; // (no tick beside them: they fill their row)
+    const int rest = p.w - 8 - 4 * (a + gap);
+    if (_tool == Tool::Bulldoze && k < 2)
+        return k == 0 ? Rect{ p.x + 4 + 4 * (a + gap), p.y + 4, rest, 24 } : Rect{ 0, 0, 0, 0 };
+    if (k < 2)
+    {
+        // a pending path's tick takes the place after the arrows; the two words share what is left by their lengths,
+        // or get a row of their own (BuildPanelTall)
+        const int x = tall ? p.x + 4 : p.x + 4 + (PhonePathMode() ? 5 : 4) * (a + gap), room = p.x + p.w - 4 - x - gap, y = p.y + (tall ? 32 : 4);
+        const int first = Gfx::SmallTextWidth(Tr("UNDO")), second = Gfx::SmallTextWidth(Tr("DONE"));
+        const int w = first + (room - first - second) / 2;
+        return k == 1 ? Rect{ x, y, w, 24 } : Rect{ x + w + gap, y, room - w, 24 };
+    }
+    if (k == 6)
+        return PhonePathMode() ? Rect{ p.x + 4 + 4 * (a + gap), p.y + 4, tall ? rest : a, 24 } : Rect{ 0, 0, 0, 0 };
+    return { p.x + 4 + (a + gap) * (k - 2), p.y + 4, a, 24 };
 }
 
 void GameUi::BuildUndo()
@@ -3084,26 +3123,45 @@ void GameUi::BuildUndo()
                 onSound("uhoh.voc");
             return;
         }
+        // all or nothing, as the path was built: without the money for every tile nothing changes, and the path
+        // stays to be undone later
+        const auto ours = [&](const std::pair<int, int>& c) { return BuildShapeTileSkipped(*_ctx.state, _tool, c.first, c.second); };
+        const auto& cells = _buildPaths.back().cells;
+        if (_ctx.state->cash < static_cast<int64_t>(std::count_if(cells.begin(), cells.end(), ours)) * GetToolInfo(Tool::Bulldoze).cost)
+        {
+            ShowMessage(Tr("Not enough money."));
+            if (onSound)
+                onSound("uhoh.voc");
+            return;
+        }
         PhoneBuiltPath last = std::move(_buildPaths.back());
         _buildPaths.pop_back();
+        std::vector<std::pair<int, int>> kept; // refused by the bulldozer: they stay in the path
         std::string message, sound;
         for (auto it = last.cells.rbegin(); it != last.cells.rend(); ++it)
         {
+            if (!ours(*it))
+                continue; // gone already
             const EditResult r = ApplyTool(*_ctx.state, *_ctx.sim, Tool::Bulldoze, it->first, it->second, 0);
             if (!r.message.empty())
                 message = r.message;
             if (!r.sound.empty())
                 sound = r.sound;
+            if (!r.ok)
+                kept.insert(kept.begin(), *it);
         }
         if (_buildTrail.size() >= last.cells.size())
             _buildTrail.resize(_buildTrail.size() - last.cells.size());
+        // Undo marks the undone path's start, with no path begun there: an arrow goes on from it, while a tap chooses
+        // a new start (as after a path is built).
         CancelShapeDrag();
-        _buildX = _shapeStartX = _shapeEndX = _phonePathAnchorX = last.startX;
-        _buildY = _shapeStartY = _shapeEndY = _phonePathAnchorY = last.startY;
-        // Undo returns the editing anchor to the undone path's start. There is no preview until the next arrow,
-        // hover, or tap chooses an endpoint from this tile again.
-        _shapeDrag = true;
-        _phonePathStartSet = true;
+        MovePhoneHighlight(last.startX, last.startY, false);
+        if (!kept.empty())
+        {
+            _buildTrail.insert(_buildTrail.end(), kept.begin(), kept.end());
+            last.cells = std::move(kept);
+            _buildPaths.push_back(std::move(last));
+        }
         if (!message.empty())
             ShowMessage(message);
         if (!sound.empty() && onSound)
@@ -3119,12 +3177,15 @@ void GameUi::BuildUndo()
         return;
     }
     const auto [x, y] = _buildTrail.back();
-    _buildTrail.pop_back();
+    const bool affordable = _ctx.state->cash >= GetToolInfo(Tool::Bulldoze).cost;
     const EditResult r = ApplyTool(*_ctx.state, *_ctx.sim, Tool::Bulldoze, x, y, 0);
     if (!r.message.empty())
         ShowMessage(r.message);
     if (!r.sound.empty() && onSound)
         onSound(r.sound);
+    if (!r.ok && !affordable)
+        return; // the cell stays to be undone later
+    _buildTrail.pop_back();
     if (!_buildTrail.empty())
     {
         _buildX = _buildTrail.back().first;
@@ -3225,6 +3286,16 @@ void GameUi::DrawPanelButton(const Rect& b, const std::string& label, bool enabl
     _g.SmallText(b.x + (b.w - Gfx::SmallTextWidth(label)) / 2, b.y + (b.h - 6) / 2, label, enabled ? kBlack : kGrey);
 }
 
+void GameUi::DrawPanelTick(const Rect& b, bool enabled)
+{
+    _g.Frame(b.x - 1, b.y - 1, b.w + 2, b.h + 2, kBlack);
+    _g.Fill(b.x, b.y, b.w, b.h, kLightGrey);
+    _g.Bevel(b.x, b.y, b.w, b.h, true);
+    const int x = b.x + b.w / 2 - 5, y = b.y + b.h / 2 - 1, c = enabled ? kDarkGreen : kGrey;
+    for (int i = 0; i < 10; ++i) // down three columns, then up to the right, three pixels thick
+        _g.Fill(x + i, i < 4 ? y + i : y + 6 - i, 1, 3, c);
+}
+
 void GameUi::DrawPanelArrow(const Rect& b, int dir, bool held)
 {
     _g.Frame(b.x - 1, b.y - 1, b.w + 2, b.h + 2, kBlack);
@@ -3291,9 +3362,23 @@ void GameUi::ArrowStep(int dir)
             return;
         if (PhonePathMode())
         {
+            // The arrows start a path only on a tile that would be built: from one the path would skip (the end of the
+            // path just built, a road already there) or an obstacle they only move the highlight. A path started by a
+            // tap goes on.
+            const auto skipped = [&](int x, int y) { return BuildShapeTileSkipped(*_ctx.state, _tool, x, y); };
+            const bool startsHere = PhonePathStartAllowed(_buildX, _buildY) && !skipped(_buildX, _buildY);
+            const bool noPath = !_shapeDrag || _shapePath.empty();
+            const bool unsettled = _shapeDrag && !_phonePathStartSet; // a tap chose an obstacle
+            if ((noPath && !startsHere) || (unsettled && skipped(nx, ny)))
+            {
+                CancelShapeDrag();
+                MovePhoneHighlight(nx, ny, false);
+                return;
+            }
             if (!_shapeDrag)
             {
                 // After Confirm (or Undo) the next arrow starts a new path at the highlighted tile.
+                _phonePathStartSet = true;
                 _shapeStartX = _shapeEndX = _buildX;
                 _shapeStartY = _shapeEndY = _buildY;
                 _shapeDrag = true;
@@ -3374,6 +3459,8 @@ void GameUi::DrawPlantConfirm()
         DrawPanelBox(p);
         for (int k = 2; k < 6; ++k)
             DrawPanelArrow(BuildButton(k), k - 2, _panelHeld == k);
+        if (BuildButton(6).w > 0)
+            DrawPanelTick(BuildButton(6), PhonePathReady());
         if (BuildButton(1).w > 0)
             DrawPanelButton(BuildButton(1), Tr("UNDO"), PhonePathMode() ? !_buildPaths.empty() : !_buildTrail.empty());
         DrawPanelButton(BuildButton(0), Tr("DONE"), true);
@@ -3426,6 +3513,13 @@ bool GameUi::PlantConfirmClick(int x, int y)
         }
         else if (BuildButton(1).Contains(px, py))
             BuildUndo();
+        else if (BuildButton(6).Contains(px, py))
+        {
+            // builds the pending path and stays open, with the mark on its end for the arrows
+            if (_shapeDrag)
+                UpdateShapePreview(_shapeEndX, _shapeEndY, true); // the farm or the funds may have changed since
+            CommitPhonePath();
+        }
         return true;
     }
     if (!_plantPending || !PlantPanel().Contains(px, py))
@@ -3957,13 +4051,9 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
             _drag = nullptr;
             return true;
         }
-        if (_phone && _shapeDrag && _phoneShapeReleaseCommit)
-        {
-            CommitPhonePath(); // the second phone-path press builds only when it is released
-            return true;
-        }
+        _phoneEndHeld = false;
         if (_phone && (_shapeDrag || (_buildActive && PhonePathMode())))
-            return true; // phone path taps/buttons own these events; the first tap's release must not build
+            return true; // phone path taps/buttons own these events; only the panel's tick builds
         if (_shapeDrag)
         {
             int cx, cy;
@@ -4031,17 +4121,9 @@ bool GameUi::HandleEventCore(const SDL_Event& e)
         }
         if (_phone && _buildActive && PhonePathMode())
         {
-#ifdef __EMSCRIPTEN__
-            // In the real phone/browser build, free hover (and a tap's synthetic motion event) may preview another
-            // endpoint. Once the second press is armed, holding and dragging that finger (or mouse button) also
-            // moves the endpoint until release commits it. A held first press does not move the fixed start.
-            const bool adjustEndpoint = (e.motion.state & SDL_BUTTON_LMASK) == 0 || _phoneShapeReleaseCommit;
-#else
-            // In the native desktop phone-layout preview, free pointer hover does nothing. The second press can be
-            // held and moved to adjust its endpoint until release (the first press is not a committing press).
-            const bool adjustEndpoint = (e.motion.state & SDL_BUTTON_LMASK) != 0 && _phoneShapeReleaseCommit;
-#endif
-            if (adjustEndpoint && !_phonePathPanning && _shapeDrag && _ctx.view && !MapControlAt(x, y) &&
+            // Only a held press moves the endpoint, not a free pointer: on its way to the tick it would change the
+            // path. A held first press does not move the fixed start.
+            if (_phoneEndHeld && !_phonePathPanning && _shapeDrag && _ctx.view && !MapControlAt(x, y) &&
                 !OnTouchPanel(e.motion.x, e.motion.y))
             {
                 int cx = 0, cy = 0;
