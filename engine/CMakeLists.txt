@@ -71,29 +71,17 @@ add_custom_command(OUTPUT ${OSF_FONT_CPP}
     COMMAND ${CMAKE_COMMAND} -DOUT=${OSF_FONT_CPP} "-DFILES=${OSF_FONT_FILES}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedFont.cmake
     DEPENDS ${OSF_FONT_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedFont.cmake VERBATIM)
 
-# the build-mode icons (images/build-modes/*.png), embedded as fixed ARGB pixels.
-# Grouped by tool in BuildModeIconTool order, with four modes per tool in BuildMode enum order.
-set(OSF_BUILDMODE_ICON_FILES
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/paved-road_freeform.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/paved-road_straight.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/paved-road_fill.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/paved-road_outline.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/dirt-road_freeform.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/dirt-road_straight.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/dirt-road_fill.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/dirt-road_outline.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/fence_freeform.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/fence_straight.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/fence_fill.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/fence_outline.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/ditch_freeform.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/ditch_straight.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/ditch_fill.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/ditch_outline.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/trees_freeform.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/trees_straight.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/trees_fill.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/trees_outline.png)
+# the build-mode icons (images/build-modes/<edition>/<tool>_<mode>.png), embedded as fixed ARGB pixels: a set in the
+# colors of each SimFarm edition, grouped by tool in BuildModeIconTool order, with four modes per tool in BuildMode
+# enum order.
+set(OSF_BUILDMODE_ICON_FILES)
+foreach(edition dos windows)
+    foreach(tool paved-road dirt-road fence ditch trees)
+        foreach(mode freeform straight fill outline)
+            list(APPEND OSF_BUILDMODE_ICON_FILES ${CMAKE_CURRENT_SOURCE_DIR}/images/build-modes/${edition}/${tool}_${mode}.png)
+        endforeach()
+    endforeach()
+endforeach()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 execute_process(COMMAND "${Python3_EXECUTABLE}" -c "from PIL import Image" RESULT_VARIABLE OSF_PILLOW_STATUS OUTPUT_QUIET ERROR_QUIET)
 if(NOT OSF_PILLOW_STATUS EQUAL 0)

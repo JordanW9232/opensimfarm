@@ -1,12 +1,13 @@
 # Writes buildmode_icons_builtin.cpp: the build-mode PNGs in engine/images/build-modes as fixed ARGB words
-# (see src/ui/BuildModeIcons.h). FILES is grouped by tool in tool order, with four modes per tool in BuildMode order:
+# (see src/ui/BuildModeIcons.h). FILES is the DOS edition's set, then the Windows edition's. Each is grouped by tool in
+# tool order, with four modes per tool in BuildMode order:
 # Paved Road, Dirt Road, Fence, Ditch, Trees; each Freeform, Straight, Fill, Outline.
 # Requires Python 3 with Pillow for png_to_rgb.py.
-#   cmake -DOUT=<file> -DFILES="<20 icons>" -DPYTHON=<python with Pillow> -P EmbedBuildModeIcons.cmake
+#   cmake -DOUT=<file> -DFILES="<40 icons>" -DPYTHON=<python with Pillow> -P EmbedBuildModeIcons.cmake
 if(NOT DEFINED OUT OR NOT DEFINED FILES OR NOT DEFINED PYTHON)
     message(FATAL_ERROR "EmbedBuildModeIcons.cmake needs -DOUT, -DFILES and -DPYTHON")
 endif()
-set(body "// made by tools/EmbedBuildModeIcons.cmake from engine/images/build-modes/*.png - do not edit\n#include \"ui/BuildModeIcons.h\"\n\nnamespace osf {\nconst std::uint32_t kBuildModeIcons[kBuildModeIconToolCount][kBuildModeIconModeCount][kBuildModeIconWidth * kBuildModeIconHeight] = {\n")
+set(body "// made by tools/EmbedBuildModeIcons.cmake from engine/images/build-modes/*/*.png - do not edit\n#include \"ui/BuildModeIcons.h\"\n\nnamespace osf {\nconst std::uint32_t kBuildModeIcons[kBuildModeIconEditionCount][kBuildModeIconToolCount][kBuildModeIconModeCount][kBuildModeIconWidth * kBuildModeIconHeight] = {\n")
 set(n 0)
 foreach(f IN LISTS FILES)
     set(raw "${OUT}.${n}.rgb")
@@ -23,18 +24,27 @@ foreach(f IN LISTS FILES)
     endif()
     string(REGEX REPLACE "([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])" "0xFF\\1," hex "${hex}")
     get_filename_component(name "${f}" NAME)
+    get_filename_component(edition "${f}" DIRECTORY)
+    get_filename_component(edition "${edition}" NAME)
     math(EXPR mode "${n} % 4")
+    math(EXPR icon "${n} % 20")
+    if(icon EQUAL 0)
+        string(APPEND body "    {\n")
+    endif()
     if(mode EQUAL 0)
         string(APPEND body "    {\n")
     endif()
-    string(APPEND body "        // ${name}\n        { ${hex} },\n")
+    string(APPEND body "        // ${edition}/${name}\n        { ${hex} },\n")
     math(EXPR n "${n} + 1")
     if(mode EQUAL 3)
         string(APPEND body "    },\n")
     endif()
+    if(icon EQUAL 19)
+        string(APPEND body "    },\n")
+    endif()
 endforeach()
-if(NOT n EQUAL 20)
-    message(FATAL_ERROR "need exactly 20 build-mode icons (5 tools x 4 modes), got ${n}")
+if(NOT n EQUAL 40)
+    message(FATAL_ERROR "need exactly 40 build-mode icons (2 editions x 5 tools x 4 modes), got ${n}")
 endif()
 string(APPEND body "};\n} // namespace osf\n")
 file(WRITE "${OUT}.tmp" "${body}")
