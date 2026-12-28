@@ -2910,7 +2910,7 @@ bool GameUi::LineTool() const
            _tool == Tool::Trees || _tool == Tool::Bulldoze;
 }
 
-static constexpr int kPanelArrowW = 22, kPanelGap = 3;
+static constexpr int kPanelArrowW = 22, kPanelGap = 3; // the arrow panel (BuildPanel)
 
 Rect GameUi::TouchPanel(int h) const
 {
@@ -3089,26 +3089,26 @@ bool GameUi::PhonePathReady() const
 
 Rect GameUi::BuildButton(int k) const
 {
-    // four arrows, then UNDO and DONE (the bulldozer has nothing to take back: DONE takes both places)
+    // four arrows, a pending path's tick, then UNDO and DONE (the bulldozer has nothing to take back: DONE takes both
+    // places)
     const Rect p = BuildPanel();
-    const bool tall = BuildPanelTall();
-    const int gap = kPanelGap;
-    const int a = tall && !PhonePathMode() ? (p.w - 8 - 3 * gap) / 4 : kPanelArrowW; // (no tick beside them: they fill their row)
-    const int rest = p.w - 8 - 4 * (a + gap);
-    if (_tool == Tool::Bulldoze && k < 2)
-        return k == 0 ? Rect{ p.x + 4 + 4 * (a + gap), p.y + 4, rest, 24 } : Rect{ 0, 0, 0, 0 };
-    if (k < 2)
-    {
-        // a pending path's tick takes the place after the arrows; the two words share what is left by their lengths,
-        // or get a row of their own (BuildPanelTall)
-        const int x = tall ? p.x + 4 : p.x + 4 + (PhonePathMode() ? 5 : 4) * (a + gap), room = p.x + p.w - 4 - x - gap, y = p.y + (tall ? 32 : 4);
-        const int first = Gfx::SmallTextWidth(Tr("UNDO")), second = Gfx::SmallTextWidth(Tr("DONE"));
-        const int w = first + (room - first - second) / 2;
-        return k == 1 ? Rect{ x, y, w, 24 } : Rect{ x + w + gap, y, room - w, 24 };
-    }
+    const bool tall = BuildPanelTall(), tick = PhonePathMode();
+    const int arrows = tall && !tick ? p.w - 8 + kPanelGap : 4 * (kPanelArrowW + kPanelGap); // (alone in their row they fill it)
     if (k == 6)
-        return PhonePathMode() ? Rect{ p.x + 4 + 4 * (a + gap), p.y + 4, tall ? rest : a, 24 } : Rect{ 0, 0, 0, 0 };
-    return { p.x + 4 + (a + gap) * (k - 2), p.y + 4, a, 24 };
+        return tick ? Rect{ p.x + 4 + arrows, p.y + 4, tall ? p.w - 8 - arrows : kPanelArrowW, 24 } : Rect{ 0, 0, 0, 0 };
+    if (k >= 2)
+    {
+        const int left = arrows * (k - 2) / 4, right = arrows * (k - 1) / 4 - kPanelGap;
+        return { p.x + 4 + left, p.y + 4, right - left, 24 };
+    }
+    const int x = p.x + 4 + (tall ? 0 : arrows + (tick ? kPanelArrowW + kPanelGap : 0)), y = p.y + (tall ? 32 : 4);
+    const int room = p.x + p.w - 4 - x;
+    if (_tool == Tool::Bulldoze)
+        return k == 0 ? Rect{ x, y, room, 24 } : Rect{ 0, 0, 0, 0 };
+    // the two words get the same room around them
+    const int undo = Gfx::SmallTextWidth(Tr("UNDO")), done = Gfx::SmallTextWidth(Tr("DONE"));
+    const int w = undo + (room - kPanelGap - undo - done) / 2;
+    return k == 1 ? Rect{ x, y, w, 24 } : Rect{ x + w + kPanelGap, y, room - kPanelGap - w, 24 };
 }
 
 void GameUi::BuildUndo()

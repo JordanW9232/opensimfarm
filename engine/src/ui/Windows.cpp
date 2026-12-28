@@ -3252,7 +3252,7 @@ int MapWindowUiSelfTest()
         check(roads() == length, "and the next path is built from there");
 
         std::printf("-- phone: the arrow panel's buttons\n");
-        bool apart = true, inside = true, fits = true, landscape = true, oneRow = false, twoRows = false;
+        bool apart = true, inside = true, fits = true, landscape = true, flush = true, oneRow = false, twoRows = false;
         for (const char* language : { "en", "es_ES", "pt_BR" })
         {
             SetLanguage(language);
@@ -3276,6 +3276,7 @@ int MapWindowUiSelfTest()
                 }
                 fits = fits && Gfx::SmallTextWidth(Tr("DONE")) * f + 4 * f <= boxes[0].w && Gfx::SmallTextWidth(Tr("UNDO")) * f + 4 * f <= boxes[1].w;
                 landscape = landscape && (w < h || boxes[0].y == boxes[2].y);
+                flush = flush && (boxes[0].y == boxes[2].y || boxes[6].x + boxes[6].w == boxes[0].x + boxes[0].w);
                 (boxes[0].y > boxes[2].y ? twoRows : oneRow) = true;
             }
         }
@@ -3285,6 +3286,7 @@ int MapWindowUiSelfTest()
         check(fits, "their words fit in English, Spanish and Portuguese");
         check(oneRow && twoRows, "in one row where there is room, else in two");
         check(landscape, "and always in one row on its side");
+        check(flush, "in two rows both end at the same place");
 
         std::printf("-- phone: Freeform's UNDO\n");
         clear();
@@ -3294,7 +3296,7 @@ int MapWindowUiSelfTest()
         tap(modes.x + modes.w / 2, modes.y + 8);
         check(ui.CurrentBuildMode() == BuildMode::Freeform && ui.BuildButtonBox(6).w == 0, "Freeform has no tick: its arrows build as they go");
         tap(100, 300);
-        apart = inside = fits = landscape = true;
+        apart = inside = fits = landscape = flush = true;
         for (const char* language : { "en", "es_ES", "pt_BR" })
         {
             SetLanguage(language);
@@ -3318,6 +3320,7 @@ int MapWindowUiSelfTest()
                 }
                 fits = fits && Gfx::SmallTextWidth(Tr("DONE")) * f + 4 * f <= boxes[0].w && Gfx::SmallTextWidth(Tr("UNDO")) * f + 4 * f <= boxes[1].w;
                 landscape = landscape && (w < h || boxes[0].y == boxes[2].y);
+                flush = flush && (boxes[0].y == boxes[2].y || boxes[5].x + boxes[5].w == boxes[0].x + boxes[0].w);
             }
         }
         SetLanguage("en");
@@ -3325,6 +3328,7 @@ int MapWindowUiSelfTest()
         check(apart && inside, "the arrows, UNDO and DONE lie apart and on the farm on every screen");
         check(fits, "UNDO and DONE fit their buttons in English, Spanish and Portuguese");
         check(landscape, "and all are in one row on its side");
+        check(flush, "in two rows both end at the same place");
         press(5);
         arrowState.cash = 24;
         press(1);
