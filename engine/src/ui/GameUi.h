@@ -109,15 +109,16 @@ public:
     void SetMessagesOn(bool on) { _messagesOn = on; }
     bool ToolNamesOn() const { return _toolNames; }
     void SetToolNamesOn(bool on) { _toolNames = on; }
+    Rect OpenMenuBox() const { return _openMenu >= 0 ? MenuBox(_openMenu) : Rect{ 0, 0, 0, 0 }; } // the dropped-down menu
     Tool CurrentTool() const { return _tool; }
+    Rect ZoomButtonBox(int k) const { return ZoomButton(k); }
+    int MapCursorAt(int x, int y); // the tool's own mouse cursor at this place, -1 = the arrow
     BuildMode CurrentBuildMode() const { return _buildMode; }
     bool ShapeDragActive() const { return _shapeDrag; } // a build-mode shape is being chosen
     size_t ShapeTileCount() const { return _shapePath.size(); } // the tiles its preview shows
     std::pair<int, int> MarkedTile() const { return { _buildX, _buildY }; } // a touch screen's marked tile
     void PlaceTouchPanel(const SDL_Rect& mark); // the plant / build panel's side of the map, away from the mark (window pixels)
     std::string StatusText();
-    Rect OpenMenuBox() const { return _openMenu >= 0 ? MenuBox(_openMenu) : Rect{ 0, 0, 0, 0 }; } // the dropped-down menu
-    int MapCursorAt(int x, int y); // the tool's own mouse cursor at this place, -1 = the arrow
     Rect ModePickerBox() const { return BuildModePickerCell(); }
     Rect ModeMenuBox() const { return BuildModeMenuBox(); }
     Rect UndoButtonBox() const { return BuildButtonBox(1); }
@@ -428,7 +429,7 @@ private:
     void ArrowStep(int dir);
     void PanelRepeat();
     void DrawPlantConfirm();
-    bool MapControlAt(int x, int y) const; // an active button/panel over the map takes the pointer instead of a tile
+    bool MapControlAt(int x, int y) const; // a menu, list, button or panel on the farm: it takes the pointer, not the tile under it
     bool PlantConfirmClick(int x, int y); // interface units
     Tool _tool = Tool::Examine;
     Uint32 _autoNext = 0;  // the next AutoScroll step

@@ -2918,6 +2918,70 @@ int MapWindowUiSelfTest()
               "releasing at scale 2 also ends the drag");
     }
     gfx.SetScale(1);
+    auto bareFarm = [](GameState& s) { // ground everywhere, and money to build on it
+        s.ResizeMap(kOriginalMapSize);
+        for (int x = 0; x < s.world.size; ++x)
+            for (int y = 0; y < s.world.size; ++y)
+                s.world.At(x, y).base = 15;
+        s.items.assign(512 * 12, 0);
+        s.structures.assign(127 * 70, 0);
+        s.cash = 1000000;
+    };
+    {
+        GameState farmState;
+        bareFarm(farmState);
+        Simulation farmSim(farmState);
+        MapView farmView;
+        farmView.SetWorld(&farmState.world);
+        GameUi ui(gfx);
+        ui.SetScreenSize(640, 480);
+        ui.SetContext(&farmState, &farmSim, &farmView);
+        std::printf("-- the pointer over menus and buttons that lie on the farm\n");
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 62); // Move, which has its own cursor on the farm
+        send(ui, SDL_MOUSEBUTTONUP, 12, 62);
+        const Rect land = ui.MapRect();
+        // the first menu that opens over the farm
+        Rect drop{ 0, 0, 0, 0 };
+        for (int x = 4; x < 400 && !land.Contains(drop.x + drop.w / 2, drop.y + drop.h - 4); x += 8)
+        {
+            send(ui, SDL_MOUSEBUTTONDOWN, x, 6);
+            drop = ui.OpenMenuBox();
+        }
+        const int mx = drop.x + drop.w / 2, my = drop.y + drop.h - 4;
+        check(land.Contains(mx, my) && ui.CurrentTool() == Tool::Move && ui.MapCursorAt(mx, my) == -1,
+              "a menu that lies over the farm shows the arrow");
+        check(ui.MapCursorAt(land.x + land.w / 2, land.y + land.h - 40) == 0, "beside the menu the farm keeps the tool's cursor");
+        SDL_Event esc{};
+        esc.type = SDL_KEYDOWN;
+        esc.key.keysym.sym = SDLK_ESCAPE;
+        ui.HandleEvent(esc);
+        check(ui.OpenMenuBox().w == 0 && ui.MapCursorAt(mx, my) == 0, "with the menu closed the tool's cursor is back there");
+        const Rect zoom = ui.ZoomButtonBox(1);
+        const int zx = zoom.x + zoom.w / 2, zy = zoom.y + zoom.h / 2;
+        check(land.Contains(zx, zy) && ui.MapCursorAt(zx, zy) == -1, "a zoom button shows the arrow");
+        send(ui, SDL_MOUSEBUTTONDOWN, 12, 110); // Paved Road
+        send(ui, SDL_MOUSEBUTTONUP, 12, 110);
+        int cx = 0, cy = 0, bx = 0, by = 0;
+        const bool cells = farmView.CellAt(300, 250, cx, cy) && farmView.CellAt(zx, zy, bx, by);
+        send(ui, SDL_MOUSEBUTTONDOWN, 300, 250);
+        send(ui, SDL_MOUSEMOTION, zx, zy);
+        send(ui, SDL_MOUSEBUTTONUP, zx, zy);
+        check(cells && farmState.world.At(cx, cy).base != 15 && farmState.world.At(bx, by).base == 15,
+              "a road dragged onto a zoom button is not built under it");
+
+        // the arrow panel on a touch screen is lower than the PLANT panel at the same place
+        farmState.world.At(cx, cy).base = 15;
+        ui.SetTouchMode(true);
+        const int px = land.x + 40, py = land.y + land.h - 20, above = land.y + land.h - 60;
+        int ax = 0, ay = 0;
+        const bool panel = farmView.CellAt(px, py, bx, by) && farmView.CellAt(px, above, ax, ay);
+        send(ui, SDL_MOUSEBUTTONDOWN, 300, 250);
+        send(ui, SDL_MOUSEMOTION, px, py);
+        check(panel && farmState.world.At(bx, by).base == 15, "nor under the arrow panel");
+        send(ui, SDL_MOUSEMOTION, px, above);
+        send(ui, SDL_MOUSEBUTTONUP, px, above);
+        check(farmState.world.At(ax, ay).base != 15, "but right above that panel it is");
+    }
     {
         GameState modeState;
         MapView modeView;
@@ -3339,13 +3403,7 @@ int MapWindowUiSelfTest()
     }
     {
         GameState hoverState;
-        hoverState.ResizeMap(kOriginalMapSize);
-        for (int x = 0; x < hoverState.world.size; ++x)
-            for (int y = 0; y < hoverState.world.size; ++y)
-                hoverState.world.At(x, y).base = 15;
-        hoverState.items.assign(512 * 12, 0);
-        hoverState.structures.assign(127 * 70, 0);
-        hoverState.cash = 1000000;
+        bareFarm(hoverState);
         Simulation hoverSim(hoverState);
         hoverSim.SetSpeed(Speed::Normal);
         MapView hoverView;
@@ -3353,26 +3411,6 @@ int MapWindowUiSelfTest()
         GameUi ui(gfx);
         ui.SetScreenSize(640, 480);
         ui.SetContext(&hoverState, &hoverSim, &hoverView);
-        std::printf("-- the mouse cursor over an open menu\n");
-        send(ui, SDL_MOUSEBUTTONDOWN, 12, 62); // Move, which has its own cursor on the farm
-        send(ui, SDL_MOUSEBUTTONUP, 12, 62);
-        const Rect land = ui.MapRect();
-        // the first menu that opens over the farm
-        Rect drop{ 0, 0, 0, 0 };
-        for (int x = 4; x < 400 && !land.Contains(drop.x + drop.w / 2, drop.y + drop.h - 4); x += 8)
-        {
-            send(ui, SDL_MOUSEBUTTONDOWN, x, 6);
-            drop = ui.OpenMenuBox();
-        }
-        const int mx = drop.x + drop.w / 2, my = drop.y + drop.h - 4;
-        check(land.Contains(mx, my) && ui.CurrentTool() == Tool::Move && ui.MapCursorAt(mx, my) == -1,
-              "a menu that lies over the farm shows the arrow");
-        check(ui.MapCursorAt(land.x + land.w / 2, land.y + land.h - 40) == 0, "beside the menu the farm keeps the tool's cursor");
-        SDL_Event esc{};
-        esc.type = SDL_KEYDOWN;
-        esc.key.keysym.sym = SDLK_ESCAPE;
-        ui.HandleEvent(esc);
-        check(ui.OpenMenuBox().w == 0 && ui.MapCursorAt(mx, my) == 0, "with the menu closed the tool's cursor is back there");
         std::printf("-- the status row follows the hovered tile\n");
         send(ui, SDL_MOUSEBUTTONDOWN, 12, 110); // Paved Road
         send(ui, SDL_MOUSEBUTTONUP, 12, 110);

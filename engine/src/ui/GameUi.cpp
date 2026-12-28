@@ -2089,29 +2089,17 @@ bool GameUi::MapPress(int cx, int cy)
 
 bool GameUi::MapControlAt(int x, int y) const
 {
-    if (BuildModeAvailable(_tool))
-    {
-        if (BuildModePickerCell().Contains(x, y))
-            return true;
-        if (_buildModeMenuOpen && BuildModeMenuBox().Contains(x, y))
-            return true;
-    }
+    if (OpenMenuBox().Contains(x, y) || (_historyOpen && HistoryBox().Contains(x, y)) || (_popup && PopupBox().Contains(x, y)))
+        return true;
+    if (BuildModeAvailable(_tool) && (BuildModePickerCell().Contains(x, y) || (_buildModeMenuOpen && BuildModeMenuBox().Contains(x, y))))
+        return true;
     if (_phone)
-        return false;
+        return false; // no zoom buttons there, and a finger may drag the tool on under the panels
     for (int k = 0; k < 3; ++k)
         if (ZoomButton(k).Contains(x, y))
             return true;
-    if (_ctx.sim && _ctx.sim->Plane().Flying() && FlightPanel().Contains(x, y))
-        return true;
-    if ((_plantPending || _buildActive) && (PlantPanel().Contains(x, y) || BuildPanel().Contains(x, y)))
-        return true;
-    if (_historyOpen && HistoryBox().Contains(x, y))
-        return true;
-    if (_popup && PopupBox().Contains(x, y))
-        return true;
-    if (!_events.empty() && EventBox().Contains(x, y))
-        return true;
-    return false;
+    return (_ctx.sim && _ctx.sim->Plane().Flying() && FlightPanel().Contains(x, y)) || (_plantPending && PlantPanel().Contains(x, y)) ||
+           (_buildActive && BuildPanel().Contains(x, y)) || (!_events.empty() && EventBox().Contains(x, y));
 }
 
 void GameUi::DrawCursor()
@@ -2123,7 +2111,7 @@ void GameUi::DrawCursor()
     int mx, my;
     MouseState(&mx, &my);
     const int s = _g.Scale();
-    if (!OverMap(mx / s, my / s) || WindowAt(mx / s, my / s) || OpenMenuBox().Contains(mx / s, my / s) || MapControlAt(mx / s, my / s))
+    if (!OverMap(mx / s, my / s) || WindowAt(mx / s, my / s) || MapControlAt(mx / s, my / s))
         return;
     int cx, cy;
     if (!_ctx.view->CellAt(mx, my, cx, cy))
@@ -2553,8 +2541,7 @@ void GameUi::UpdateCursor()
 
 int GameUi::MapCursorAt(int x, int y)
 {
-    if (!_events.empty() || !OverMap(x, y) || WindowAt(x, y) || OpenMenuBox().Contains(x, y) ||
-        (_historyOpen && HistoryBox().Contains(x, y)) || (_popup && PopupBox().Contains(x, y)) || MapControlAt(x, y))
+    if (!_events.empty() || !OverMap(x, y) || WindowAt(x, y) || MapControlAt(x, y))
         return -1;
     switch (_tool)
     {
