@@ -116,7 +116,8 @@ The same engine compiled to WebAssembly with Emscripten. The page is `site/play/
 4. Test it: see [The browser version, headless](#the-browser-version-headless).
 
 Publishing: `.github/workflows/pages.yml` installs the same SDK, runs `build_web.sh` and publishes `site/` to
-GitHub Pages on every push to `main` that changes `site/`, `engine/src/`, `engine/images/`, `engine/CMakeLists.txt` or the build scripts
+GitHub Pages on every push to `main` that changes `site/`, `engine/src/`, `engine/images/`,
+`engine/lang/`, `engine/music/`, `engine/CMakeLists.txt` or the build scripts
 (or by hand from the Actions tab). The page needs no special server headers: the game uses no threads.
 
 ## Tests
