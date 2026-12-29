@@ -17,65 +17,50 @@ enum class Tool
     None, Move, Examine, PavedRoad, DirtRoad, Fence, Gate, Ditch, Valve, Hay, Trough, Trees, Bulldoze, Plant, Spray, Place,
 };
 
-// How a line tool is placed. Freeform is the original click / drag behavior; Straight goes from the pressed tile to
-// the released tile along the shortest path, using the fewest turns, then the lowest price, when lengths tie; Fill builds every tile in the
-// rectangle whose opposite corners are the pressed and released tiles; Outline builds only that rectangle's perimeter.
+// How a line tool is placed. Freeform is the original click / drag behavior. Straight goes from the pressed tile to the
+// released one by the shortest path, Fill builds the whole rectangle between them and Outline only its perimeter.
 enum class BuildMode
 {
     Freeform, Straight, Fill, Outline,
 };
 bool BuildModeAvailable(Tool tool); // Paved Road, Dirt Road, Fence, Ditch, Trees
 
-// The cells a tool may be placed on in the current state, and their total cost (including a bridge or AutoDoze).
-// -1 means the tool cannot be placed there. The planner uses these as walls; it does not spend or change the state.
-int BuildCellCost(const GameState& s, Simulation& sim, Tool tool, int x, int y, int param = 0);
-// Alternate modes pass through a tile already holding what the selected tool builds: an existing paved or dirt
-// road piece (or a road bridge or a gate) for either road tool, fence or its gate, ditch pieces (or a ditch's bridge or
-// valve), or tree.
-// Such a tile is skipped: it is not placed again, changed, or charged for.
+// What the tool costs on this tile now (including a bridge or AutoDoze), or -1 where it cannot be placed.
+int BuildCellCost(const GameState& s, Tool tool, int x, int y);
+// A tile that already holds what the tool builds: either road for a road tool (also a road bridge or a gate), a fence or
+// its gate, a ditch (also its bridge or valve), a tree. The alternate modes pass over it without building or charging.
 bool BuildShapeTileSkipped(const GameState& s, Tool tool, int x, int y);
 
-// A route from the pressed cell to the released cell, both ends included. It prefers the shortest path; among
-// equally short paths it takes the fewest turns, then the lowest price, then turns as far from the start as possible.
 struct BuildPath
 {
     std::vector<std::pair<int, int>> cells;
 };
-// A complete route whose every tile can be built now; empty when there is none.
-BuildPath PlanBuildPath(const GameState& s, Simulation& sim, Tool tool, int sx, int sy, int tx, int ty, int param = 0);
-// The route shown while the mouse is held after a valid start. It always stays visible, even when the full route
-// cannot be built: it avoids unusable tiles when it can, and falls back to the plain geometric route when no such
-// route exists. An unusable start returns no preview because the press cancels the drag at once.
-BuildPath PlanStraightPreview(const GameState& s, Simulation& sim, Tool tool, int sx, int sy, int tx, int ty, int param = 0);
-// Every tile in the rectangle whose opposite corners are (sx, sy) and (tx, ty), both included. It covers the
-// rectangle whether dragged in any direction or in either corner order. Out-of-bounds endpoints return no preview.
+// The route from one tile to another, both included, with every tile buildable or skipped; empty when there is none. The
+// shortest wins, then the fewest turns, then the lowest price, then the first turn furthest from the start.
+BuildPath PlanBuildPath(const GameState& s, Tool tool, int sx, int sy, int tx, int ty);
+// The route to show while it is chosen. As above, but it may end on a blocked tile, and it goes straight through the
+// obstacles when there is no way around them. Empty when the start itself is unusable.
+BuildPath PlanStraightPreview(const GameState& s, Tool tool, int sx, int sy, int tx, int ty);
+// Every tile of the rectangle with these opposite corners, and only its perimeter. Empty when a corner is off the map.
 BuildPath PlanFillPreview(const GameState& s, int sx, int sy, int tx, int ty);
-// The perimeter of that rectangle in row-major order, with both corners and all four sides included. A rectangle
-// that is only one row or one column wide (including one tile) has every cell on its perimeter.
 BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty);
-// What one press of the tool on this tile would do, for the status row: the price of the piece, the AutoDoze charge that
-// comes on top (0 = nothing to clear), and whether the piece becomes a bridge (a road over water or a ditch, a ditch
-// across a road) or the tile already is one. Any other tile the tool cannot go on gives the tool's plain price.
+// What one press of the tool on this tile would do, for the status row: the price of the piece, what AutoDoze adds (0 =
+// nothing to clear), and whether it becomes a bridge or already is one. A tile the tool cannot go on gives its plain price.
 struct TileOffer
 {
     int cost = 0, bulldoze = 0;
     bool bridge = false;
 };
-TileOffer OfferOnTile(const GameState& s, Simulation& sim, Tool tool, int x, int y);
-// What the tiles still to place cost: (price of one tile, how many tiles at that price), the lowest price first. A
-// bridge tile has its own price; a tile that cannot be built counts at the tool's plain price. An AutoDoze tile counts
-// at the tool's plain price too, and the bulldozing comes as one more entry at the end: (25, tiles to clear). Skipped
-// tiles are left out, so a shape of nothing but skipped tiles gives an empty list.
-std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Simulation& sim, Tool tool,
-                                                  const std::vector<std::pair<int, int>>& cells, int param = 0);
-// One flag per planned/previewed tile: true when that tile cannot be built now (wrong terrain, occupied, not owned,
-// town land...), skipping tiles that already hold the selected tool's own kind. An unaffordable route has no blocked
-// flags. The UI draws its obstacle X on every flagged tile of a failed preview.
-std::vector<bool> BuildShapeBlockedTiles(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param = 0);
-// True only when the route has at least one tile to place and every such tile can be built now and paid for.
-// Alternate modes check this before changing anything, so an area that cannot be completed in full builds nothing.
-bool CanBuildStraightPath(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param = 0,
-                          std::string* why = nullptr);
+TileOffer OfferOnTile(const GameState& s, Tool tool, int x, int y);
+// What the tiles still to place cost: (price of one tile, how many), the lowest price first, then AutoDoze's bulldozing as
+// an entry of its own. A blocked tile counts at the tool's plain price; skipped tiles are left out.
+std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Tool tool,
+                                                  const std::vector<std::pair<int, int>>& cells);
+// One flag per tile: true where the tool cannot be placed. Too little money blocks no tile.
+std::vector<bool> BuildShapeBlockedTiles(const GameState& s, Tool tool, const std::vector<std::pair<int, int>>& cells);
+// Whether there is at least one tile to place and all of them can be built and paid for now: a shape is built whole or not
+// at all. When not, why gets the tool's reason (may be empty).
+bool CanBuildShape(const GameState& s, Tool tool, const BuildPath& path, int param = 0, std::string* why = nullptr);
 
 // Headless checks of the build-mode path planner and its tile rules.
 int BuildModeSelfTest();

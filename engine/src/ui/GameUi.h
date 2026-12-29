@@ -49,7 +49,7 @@ public:
     void SetAudio(SoundPlayer* a) { _ctx.audio = a; }
     void SetContext(GameState* state, Simulation* sim, MapView* view) { _ctx.state = state; _ctx.sim = sim; _ctx.view = view; _ctx.mega = _g.Mega(); }
     // a new game starts with the Examine tool (checked live: chosen again after New Game; Load Game keeps the tool)
-    void ResetTool() { CancelShapeDrag(); _tool = Tool::Examine; _moveKind = 0; _buildModeMenuOpen = false; }
+    void ResetTool() { CancelShapes(); _tool = Tool::Examine; _moveKind = 0; _buildModeMenuOpen = false; }
     // the plain arrow pointer, for the region screen (the original keeps the game's tool pointer there, e.g. the
     // magnifier after File > New Game; user finding)
     static float ThumbFraction(float pos, float shown, int mapCells); // a scroll thumb's place along its track, 0..1
@@ -114,8 +114,8 @@ public:
     Rect ZoomButtonBox(int k) const { return ZoomButton(k); }
     int MapCursorAt(int x, int y); // the tool's own mouse cursor at this place, -1 = the arrow
     BuildMode CurrentBuildMode() const { return _buildMode; }
-    bool ShapeDragActive() const { return _shapeDrag; } // a build-mode shape is being chosen
-    size_t ShapeTileCount() const { return _shapePath.size(); } // the tiles its preview shows
+    bool ShapePending() const { return _phone ? _phonePath : _shapeDrag; } // a build-mode shape is being chosen
+    size_t ShapeTileCount() const { return ShownShape() ? ShownShape()->cells.size() : 0; } // the tiles its preview shows
     std::pair<int, int> MarkedTile() const { return { _buildX, _buildY }; } // a touch screen's marked tile
     void PlaceTouchPanel(const SDL_Rect& mark); // the plant / build panel's side of the map, away from the mark (window pixels)
     std::string StatusText();
@@ -138,6 +138,9 @@ public:
     // A phone map pan/pinch gesture takes priority over a pending build-mode endpoint drag.
     void PhoneMapGesture(bool active);
     void SetTouchMode(bool on) { _touchMode = on; }
+    // whether the farm tile under the pointer gets the tool's frame: not after a finger's tap on something over the farm,
+    // as the pointer stays there and would mark the tile behind it
+    bool PointerMarksTile() const { return !TouchUi() || !_pressOnControl; }
     // The phone layout (an engine addition for the browser version on phones and tablets; README "Phone layout"):
     // the farm fills the screen between a top bar (date, funds, the status text, the speed) and a bottom bar of large
     // buttons (tool, BUY, SELL, MAP, more windows, menu). Windows, event boxes, the Examine card and the engine's own
@@ -273,7 +276,9 @@ private:
     int BuildModeMenuModeAt(int x, int y) const;
     int BuildModeMenuWidth() const;
     int BuildModePickerScale() const { return _phone ? std::max(1, _bs) : 1; }
+    int BuildModeButton() const { return _phone ? 32 : 24; } // an icon's button, before the scale: the phone's as its tools'
     void DrawBuildModePicker();
+    void DrawPhoneModePicker();
     // the PLANT / SPRAY lists as in the original: a light grey box with a black frame right of the column, a title
     // row, then 17-pixel rows in columns of 112 (PLANT: 2 x 8, SPRAY: 1 x 4), the box top 96 / 40 above the button
     Rect PopupBox() const;
@@ -306,7 +311,7 @@ private:
     void ScrollbarDrag(int x, int y);    // a held scroll thumb follows the pointer
     int PopupCount() const { return _popup == 1 ? static_cast<int>(_plantList.size()) : _popup == 2 ? 4 : 0; }
     void DrawPalette();
-    void IconBevel(int x, int y, bool pressed, int w = 24, int scale = 1);
+    void IconBevel(int x, int y, bool pressed, int w = 24);
     void DrawCursor();
     void DrawHazards();
     void DrawPlane();
@@ -361,48 +366,65 @@ private:
     bool _quitAfterSave = false;
     bool PaletteClick(int x, int y);
     void UseTool(int px, int py, bool first, int cellX = -1, int cellY = -1); // a cell given: used instead of (px, py)'s
-    // The alternate build modes capture a supported line tool, preview the planned cells while the mouse is held,
-    // and build that shape when it is released.
-    bool ShapeDragTool() const; // the active tool supports a non-Freeform build mode
-    void BeginShapeDrag(int px, int py);
-    void UpdateShapePreview(int cx, int cy, bool force = false);
-    void CancelShapeDrag();
-    void FinishShapeDrag();
-    void DrawShapePreview();
-    void SetBuildMode(BuildMode mode); // picker clicks and keyboard shortcuts share this state change
+    // The alternate build modes plan a shape from a start tile to an end tile, show it, and build it whole or not at
+    // all. The mouse and the phone choose it in their own ways, each with its own state; only one is in use at a time.
+    struct ShapePlan
+    {
+        int startX = 0, startY = 0, endX = 0, endY = 0;
+        std::vector<std::pair<int, int>> cells; // Straight's route, or Fill / Outline's row-major cells
+        bool buildable = false;                 // every tile can be built and paid for now
+        std::string refusal;                    // the tool's reason when not (may be empty)
+    };
     BuildMode _buildMode = BuildMode::Freeform;
-    bool _shapeDrag = false, _shapeSuppressed = false;
-    bool _shapeBuildable = false; // every tile of the previewed shape can be built and paid for now
-    std::string _shapeRefusal; // the tool's reason when the full shape cannot be built (may be empty)
-    int _shapeStartX = 0, _shapeStartY = 0, _shapeEndX = 0, _shapeEndY = 0;
-    std::vector<std::pair<int, int>> _shapePath; // Straight's route, or Fill / Outline's row-major cells
+    void SetBuildMode(BuildMode mode); // picker clicks and keyboard shortcuts share this state change
+    bool ShapeMode() const { return _buildMode != BuildMode::Freeform && BuildModeAvailable(_tool); }
+    ShapePlan PlanShape(int startX, int startY, int endX, int endY) const;
+    std::vector<std::pair<int, int>> BuildShape(const ShapePlan& shape); // gives the tiles that changed
+    const ShapePlan* ShownShape() const; // the one the map and the status row show; null = none
+    void DrawShapePreview();
+    void CancelShapes() { CancelShapeDrag(); CancelPhonePath(); }
+    // the mouse: held from the start to the end, built when it is let go
+    void BeginShapeDrag(int px, int py);
+    void MoveShapeDrag(int cx, int cy);
+    void FinishShapeDrag();
+    void CancelShapeDrag();
+    bool _shapeDrag = false;
+    bool _shapeDragInert = false; // the press did something else or was refused: the rest of the drag does nothing
+    ShapePlan _dragShape;
+    // the phone (PhoneUi.cpp): a tap chooses the start, then taps, drags or arrows move the end; the tick builds
+    bool PhonePathMode() const { return _phone && ShapeMode(); }
+    bool PhonePathStartAllowed(int x, int y) const;
+    bool PhonePathReady() const;        // the pending path can be built
+    void PhonePathTap(int px, int py);
+    void PhonePathStep(int cx, int cy); // an arrow moves the mark to this tile
+    void StartPhonePath(int cx, int cy, bool startSet);
+    void MovePhoneMark(int cx, int cy);
+    void CommitPhonePath();
+    void UndoPhonePath();
+    void CancelPhonePath();             // the pending path
+    void DropPhonePath();               // that, the arrow panel and what UNDO takes back (another mode or tool)
+    bool _phonePath = false;            // a path is pending
+    bool _phonePathStartSet = false;    // its start is on a usable tile (not still on an obstacle)
+    bool _phoneEndHeld = false;         // the press that moved its end is held: dragging goes on moving it
+    bool _phoneMapGesture = false;      // a map pan / pinch owns the current touch
+    ShapePlan _phoneShape;
+    struct PhoneBuiltPath
+    {
+        std::vector<std::pair<int, int>> cells;
+        int startX = 0, startY = 0;
+    };
+    std::vector<PhoneBuiltPath> _phoneBuilt; // the paths built since the panel opened, for UNDO
     // Planting on a touch screen (user 2026-11-11: "add placement confirmation for crops"): a tap with the PLANT tool
     // only marks the place (the new field's 8 x 8 cells, or the field tapped, outlined; red where it cannot go); a
     // panel over the farm's bottom asks PLANT / CANCEL. A tap elsewhere moves the mark. The mouse plants at once.
     bool TouchUi() const { return _touchMode || _phone; }
+    bool _pressOnControl = false; // the last press was on a control, not the farm
     bool _plantPending = false;
     int _plantX = 0, _plantY = 0;
     bool _plantDrag = false;
     int _plantDragDX = 0, _plantDragDY = 0;
     bool _buildActive = false;         // a line tool's arrows (BuildPanel) going on from (_buildX, _buildY)
     int _buildX = 0, _buildY = 0;
-    bool PhonePathMode() const;        // a non-Freeform build mode using the touch arrow panel
-    bool PhonePathStartAllowed(int x, int y) const;
-    void MovePhoneHighlight(int x, int y, bool settleStart);
-    void BeginPhonePath(int px, int py);
-    void PhoneShapeTap(int px, int py); // tap the start, then taps, drags or arrows move the end; the tick builds
-    void CommitPhonePath();
-    void DropPhonePath(); // the pending path, its arrow panel and its UNDO go away (another mode or tool)
-    bool _phoneEndHeld = false;            // a press that moves the phone path's end is held: dragging goes on moving it
-    bool _phonePathPanning = false;        // a map pan/pinch owns the current touch
-    bool _phonePathStartSet = false;       // the start anchor is on a usable tile (not still sitting on an obstacle)
-    int _phonePathAnchorX = -1, _phonePathAnchorY = -1; // last endpoint deliberately chosen by a press, arrow, or Undo
-    struct PhoneBuiltPath
-    {
-        std::vector<std::pair<int, int>> cells;
-        int startX = 0, startY = 0, endX = 0, endY = 0;
-    };
-    std::vector<PhoneBuiltPath> _buildPaths; // confirmed phone shape paths since the tap, for path-level UNDO
     int _panelHeld = -1;               // the held arrow (2..5) of the plant or build panel
     uint32_t _panelNext = 0;
     bool LineTool() const;
@@ -415,7 +437,6 @@ private:
     Rect BuildPanel() const;
     int BuildPanelRowWidth() const;    // what the arrows, a path's tick, UNDO and DONE need side by side
     bool BuildPanelTall() const;       // UNDO and DONE under the arrows, when one row is too narrow for their words
-    bool PhonePathReady() const;       // the pending phone path can be built
     Rect BuildButton(int k) const;     // 0 DONE, 1 UNDO, 2..5 arrows, 6 the tick (a phone path's; else no size)
     bool PlantMarkCells(int& x, int& y, int& w, int& h) const;
     bool PlantMark(SDL_Rect& r, std::string& why); // the marked cells on the screen; false with the reason when not possible

@@ -46,6 +46,7 @@ void GameUi::SetPhone(bool on)
     _popup = 0;
     _historyOpen = false;
     _sheet = Sheet::None;
+    CancelShapes();
 }
 
 // ---------------------------------------------------------------- the lists
@@ -486,9 +487,8 @@ void GameUi::DrawPhoneBars()
     _g.SmallText(bw - 5 - arrow + 2, 4, ">", kNavy);
     static const char* const kSpeedName[5] = { N_("Ultra"), N_("Fast"), N_("Normal"), N_("Slow"), N_("Pause") };
     const std::string speed = std::string(Tr(kSpeedName[std::clamp(static_cast<int>(_ctx.sim->GetSpeed()), 0, 4)])) + " >";
-    // While a shape drag is showing its compact tile/cost summary, the speed label yields the row to it. The
-    // summary is more important during that gesture and still fits the narrow phone bar with the extra room.
-    const bool shapeSummary = _shapeDrag && !_shapeSuppressed && !_shapePath.empty();
+    // a pending path's cost takes the whole row, the speed's place too
+    const bool shapeSummary = ShownShape() != nullptr;
     const int sx = bw - 5 - Gfx::SmallTextWidth(speed);
     std::string text = StatusText();
     if (text.empty())
@@ -707,6 +707,175 @@ bool GameUi::PhoneBarClick(int x, int y)
         return true;
     }
     return true;
+}
+
+// ---------------------------------------------------------------- the build modes' path
+
+bool GameUi::PhonePathStartAllowed(int x, int y) const
+{
+    // an existing same-tool tile will do (a path passes over it); being able to pay is not asked here
+    return _ctx.state && ShapeMode() && _ctx.state->world.In(x, y) &&
+           (BuildShapeTileSkipped(*_ctx.state, _tool, x, y) || BuildCellCost(*_ctx.state, _tool, x, y) >= 0);
+}
+
+bool GameUi::PhonePathReady() const
+{
+    return PhonePathMode() && _buildActive && _phonePath && _phoneShape.buildable;
+}
+
+void GameUi::PhoneMapGesture(bool active)
+{
+    const bool begins = active && !_phoneMapGesture;
+    _phoneMapGesture = active;
+    if (!begins || !_phonePath)
+        return;
+    // the path's end does not follow the finger while the map moves
+    _phoneEndHeld = false;
+    MovePhoneMark(_phoneShape.endX, _phoneShape.endY); // planned again: the farm or the funds may have changed
+}
+
+void GameUi::StartPhonePath(int cx, int cy, bool startSet)
+{
+    _phonePath = true;
+    _phonePathStartSet = startSet;
+    _phoneEndHeld = false;
+    _buildX = cx;
+    _buildY = cy;
+    _phoneShape = PlanShape(cx, cy, cx, cy);
+}
+
+void GameUi::MovePhoneMark(int cx, int cy)
+{
+    _buildX = cx;
+    _buildY = cy;
+    if (!_phonePath)
+        return;
+    if (_phonePathStartSet)
+        _phoneShape = PlanShape(_phoneShape.startX, _phoneShape.startY, cx, cy);
+    else // so far only an obstacle is marked: the first usable tile becomes the start
+        StartPhonePath(cx, cy, PhonePathStartAllowed(cx, cy));
+}
+
+void GameUi::PhonePathTap(int px, int py)
+{
+    int cx = 0, cy = 0;
+    if (!PhonePathMode() || !_ctx.view || !_ctx.state || !_ctx.sim)
+        return;
+    _phoneMapGesture = false;
+    if (!_ctx.view->CellAt(px, py, cx, cy))
+        return;
+    if (!_buildActive)
+        _phoneBuilt.clear(); // a fresh start (after DONE): UNDO takes back from here on
+    if (!_buildActive || !_phonePath)
+    {
+        _buildActive = true;
+        StartPhonePath(cx, cy, PhonePathStartAllowed(cx, cy));
+        return;
+    }
+    // with the start chosen a tap moves the end, and goes on moving it while it is held
+    const bool movesEnd = _phonePathStartSet;
+    MovePhoneMark(cx, cy);
+    _phoneEndHeld = movesEnd;
+}
+
+void GameUi::PhonePathStep(int cx, int cy)
+{
+    // The arrows start a path only on a tile that would be built: from one the path would skip (the end of the path just
+    // built, a road already there) or an obstacle they only move the mark. A path started by a tap goes on.
+    const auto skipped = [&](int x, int y) { return BuildShapeTileSkipped(*_ctx.state, _tool, x, y); };
+    const bool startsHere = PhonePathStartAllowed(_buildX, _buildY) && !skipped(_buildX, _buildY);
+    const bool noPath = !_phonePath || _phoneShape.cells.empty();
+    const bool onObstacle = _phonePath && !_phonePathStartSet; // chosen by a tap
+    if ((noPath && !startsHere) || (onObstacle && skipped(cx, cy)))
+        CancelPhonePath();
+    else if (!_phonePath)
+        StartPhonePath(_buildX, _buildY, true);
+    MovePhoneMark(cx, cy);
+}
+
+void GameUi::CommitPhonePath()
+{
+    _phoneEndHeld = false;
+    if (_phonePath)
+        MovePhoneMark(_phoneShape.endX, _phoneShape.endY); // planned again: the farm or the funds may have changed
+    if (!PhonePathReady())
+    {
+        if (_phonePath && !_phoneShape.refusal.empty())
+            ShowMessage(_phoneShape.refusal);
+        if (onSound)
+            onSound("uhoh.voc");
+        return;
+    }
+    // the panel stays open, with the mark on the path's end for the arrows
+    const ShapePlan shape = std::move(_phoneShape);
+    CancelPhonePath();
+    PhoneBuiltPath built{ BuildShape(shape), shape.startX, shape.startY };
+    if (!built.cells.empty())
+        _phoneBuilt.push_back(std::move(built));
+}
+
+void GameUi::UndoPhonePath()
+{
+    const auto fail = [&] {
+        if (onSound)
+            onSound("uhoh.voc");
+    };
+    if (_phoneBuilt.empty())
+    {
+        fail();
+        return;
+    }
+    // all or nothing, as the path was built: without the money for every tile nothing changes, and the path stays to be
+    // undone later
+    const auto ours = [&](const std::pair<int, int>& c) { return BuildShapeTileSkipped(*_ctx.state, _tool, c.first, c.second); };
+    PhoneBuiltPath& last = _phoneBuilt.back();
+    if (_ctx.state->cash < static_cast<int64_t>(std::count_if(last.cells.begin(), last.cells.end(), ours)) * GetToolInfo(Tool::Bulldoze).cost)
+    {
+        ShowMessage(Tr("Not enough money."));
+        fail();
+        return;
+    }
+    std::vector<std::pair<int, int>> kept; // refused by the bulldozer: they stay in the path
+    std::string message, sound;
+    for (auto it = last.cells.rbegin(); it != last.cells.rend(); ++it)
+    {
+        if (!ours(*it))
+            continue; // gone already
+        const EditResult r = ApplyTool(*_ctx.state, *_ctx.sim, Tool::Bulldoze, it->first, it->second, 0);
+        if (!r.message.empty())
+            message = r.message;
+        if (!r.sound.empty())
+            sound = r.sound;
+        if (!r.ok)
+            kept.insert(kept.begin(), *it);
+    }
+    // The mark goes to the undone path's start, with no path begun there: an arrow goes on from it, while a tap chooses a
+    // new start (as after a path is built).
+    CancelPhonePath();
+    MovePhoneMark(last.startX, last.startY);
+    if (kept.empty())
+        _phoneBuilt.pop_back();
+    else
+        last.cells = std::move(kept);
+    if (!message.empty())
+        ShowMessage(message);
+    if (!sound.empty() && onSound)
+        onSound(sound);
+}
+
+void GameUi::CancelPhonePath()
+{
+    _phonePath = _phonePathStartSet = _phoneEndHeld = false;
+    _phoneShape = {};
+}
+
+void GameUi::DropPhonePath()
+{
+    CancelPhonePath();
+    _buildActive = false;
+    _panelHeld = -1;
+    _phoneBuilt.clear();
+    _buildTrail.clear();
 }
 
 // ---------------------------------------------------------------- input

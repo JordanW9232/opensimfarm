@@ -686,7 +686,6 @@ bool FieldPositionOk(GameState& s, Simulation& sim, int x, int y, std::string& w
 
 bool AutoDozable(int id) { return (id >= 535 && id <= 538) || (id >= 131 && id <= 146); }
 
-
 bool BuildModeAvailable(Tool tool)
 {
     switch (tool)
@@ -720,34 +719,17 @@ bool BuildShapeTileSkipped(const GameState& s, Tool tool, int x, int y)
     }
 }
 
-int BuildCellCost(const GameState& s, Simulation& sim, Tool tool, int x, int y, int param)
+int BuildCellCost(const GameState& s, Tool tool, int x, int y)
 {
-    (void)sim, (void)param;
     if (!BuildModeAvailable(tool) || !s.world.In(x, y))
         return -1;
     const MapCell& c = s.world.At(x, y);
-    if (c.overlay & 0x4000) // town land takes no tools
+    if ((c.overlay & 0x4000) || c.HasObject()) // town land, or something stands there
+        return -1;
+    if (tool == Tool::Fence && s.PlotOwner(x / 8, y / 8) != 1)
         return -1;
     const int id = c.BaseTile();
-    if (c.HasObject())
-        return -1;
-    const bool owned = s.PlotOwner(x / 8, y / 8) == 1;
-    if (tool == Tool::Fence && !owned)
-        return -1;
-    bool fits = false;
-    switch (tool)
-    {
-    case Tool::PavedRoad:
-    case Tool::DirtRoad:
-    case Tool::Ditch:
-    case Tool::Fence:
-    case Tool::Trees:
-        fits = kGround.Has(id);
-        break;
-    default:
-        return -1;
-    }
-    if (fits)
+    if (kGround.Has(id))
         return GetToolInfo(tool).cost;
 
     const bool roadTool = tool == Tool::PavedRoad || tool == Tool::DirtRoad;
@@ -771,7 +753,8 @@ struct BuildQueueItem
 struct BuildQueueWorse
 {
     // The shortest path wins even if it needs more turns. Among equally short paths take the fewest turns, then the
-    // lowest price (so that saving on a tree never makes a path zigzag), then keep the first turn furthest from the start. Remaining ties keep the lower direction / cell index.
+    // lowest price (so that saving on a tree never makes a path zigzag), then keep the first turn furthest from the
+    // start. Remaining ties keep the lower direction / cell index.
     bool operator()(const BuildQueueItem& a, const BuildQueueItem& b) const
     {
         if (a.steps != b.steps) return a.steps > b.steps;
@@ -784,22 +767,22 @@ struct BuildQueueWorse
 
 } // namespace
 
-static BuildPath PlanPath(const GameState& s, Simulation& sim, Tool tool, int sx, int sy, int tx, int ty, int param,
-                          bool allowBlockedTarget, bool ignoreAvailability)
+static BuildPath PlanPath(const GameState& s, Tool tool, int sx, int sy, int tx, int ty, bool allowBlockedTarget,
+                          bool ignoreAvailability)
 {
     BuildPath result;
     if (!s.world.In(sx, sy) || !s.world.In(tx, ty))
         return result;
-    if (BuildCellCost(s, sim, tool, sx, sy, param) < 0 && !BuildShapeTileSkipped(s, tool, sx, sy))
+    if (BuildCellCost(s, tool, sx, sy) < 0 && !BuildShapeTileSkipped(s, tool, sx, sy))
         return result; // a press on an unusable start cancels at once and never starts a preview
-    if (!ignoreAvailability && !allowBlockedTarget && BuildCellCost(s, sim, tool, tx, ty, param) < 0 &&
+    if (!ignoreAvailability && !allowBlockedTarget && BuildCellCost(s, tool, tx, ty) < 0 &&
         !BuildShapeTileSkipped(s, tool, tx, ty))
         return result;
     // A preview may end on a blocked target, and its last-resort geometric route ignores availability altogether.
     auto usable = [&](int x, int y) {
         return ignoreAvailability || (allowBlockedTarget && x == tx && y == ty) ||
                BuildShapeTileSkipped(s, tool, x, y) ||
-               BuildCellCost(s, sim, tool, x, y, param) >= 0;
+               BuildCellCost(s, tool, x, y) >= 0;
     };
     if (sx == tx && sy == ty)
     {
@@ -808,15 +791,15 @@ static BuildPath PlanPath(const GameState& s, Simulation& sim, Tool tool, int sx
     }
     // a skipped tile is free, and one that cannot be built on (only in a preview) has no price
     auto priceOf = [&](int x, int y) {
-        return BuildShapeTileSkipped(s, tool, x, y) ? 0 : std::max(0, BuildCellCost(s, sim, tool, x, y, param));
+        return BuildShapeTileSkipped(s, tool, x, y) ? 0 : std::max(0, BuildCellCost(s, tool, x, y));
     };
 
     // East, west, south, north (also the deterministic final tie-break order).
     static const int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
     const int n = s.world.size, total = n * n * 4, INF = std::numeric_limits<int>::max() / 4, NONE = -INF;
     auto stateId = [n](int x, int y, int dir) { return ((y * n + x) * 4) + dir; };
-    std::vector<int> bestTurns(static_cast<size_t>(total), INF), bestPrice(static_cast<size_t>(total), INF), bestFirst(static_cast<size_t>(total), NONE),
-        bestSteps(static_cast<size_t>(total), INF), parent(static_cast<size_t>(total), -1);
+    std::vector<int> bestTurns(static_cast<size_t>(total), INF), bestPrice(static_cast<size_t>(total), INF),
+        bestFirst(static_cast<size_t>(total), NONE), bestSteps(static_cast<size_t>(total), INF), parent(static_cast<size_t>(total), -1);
     std::priority_queue<BuildQueueItem, std::vector<BuildQueueItem>, BuildQueueWorse> open;
     auto better = [&](int turns, int price, int first, int steps, int state) {
         if (steps != bestSteps[state]) return steps < bestSteps[state];
@@ -846,7 +829,8 @@ static BuildPath PlanPath(const GameState& s, Simulation& sim, Tool tool, int sx
     {
         const BuildQueueItem cur = open.top();
         open.pop();
-        if (cur.turns != bestTurns[cur.state] || cur.price != bestPrice[cur.state] || cur.firstTurn != bestFirst[cur.state] || cur.steps != bestSteps[cur.state])
+        if (cur.turns != bestTurns[cur.state] || cur.price != bestPrice[cur.state] ||
+            cur.firstTurn != bestFirst[cur.state] || cur.steps != bestSteps[cur.state])
             continue;
         const int cell = cur.state / 4, dir = cur.state % 4, x = cell % n, y = cell / n;
         if (x == tx && y == ty)
@@ -879,15 +863,15 @@ static BuildPath PlanPath(const GameState& s, Simulation& sim, Tool tool, int sx
     return result;
 }
 
-BuildPath PlanBuildPath(const GameState& s, Simulation& sim, Tool tool, int sx, int sy, int tx, int ty, int param)
+BuildPath PlanBuildPath(const GameState& s, Tool tool, int sx, int sy, int tx, int ty)
 {
-    return PlanPath(s, sim, tool, sx, sy, tx, ty, param, false, false);
+    return PlanPath(s, tool, sx, sy, tx, ty, false, false);
 }
 
-BuildPath PlanStraightPreview(const GameState& s, Simulation& sim, Tool tool, int sx, int sy, int tx, int ty, int param)
+BuildPath PlanStraightPreview(const GameState& s, Tool tool, int sx, int sy, int tx, int ty)
 {
-    BuildPath path = PlanPath(s, sim, tool, sx, sy, tx, ty, param, true, false);
-    return path.cells.empty() ? PlanPath(s, sim, tool, sx, sy, tx, ty, param, true, true) : path;
+    BuildPath path = PlanPath(s, tool, sx, sy, tx, ty, true, false);
+    return path.cells.empty() ? PlanPath(s, tool, sx, sy, tx, ty, true, true) : path;
 }
 
 BuildPath PlanFillPreview(const GameState& s, int sx, int sy, int tx, int ty)
@@ -920,7 +904,7 @@ BuildPath PlanOutlinePreview(const GameState& s, int sx, int sy, int tx, int ty)
     return outline;
 }
 
-TileOffer OfferOnTile(const GameState& s, Simulation& sim, Tool tool, int x, int y)
+TileOffer OfferOnTile(const GameState& s, Tool tool, int x, int y)
 {
     TileOffer offer;
     offer.cost = GetToolInfo(tool).cost;
@@ -937,7 +921,7 @@ TileOffer OfferOnTile(const GameState& s, Simulation& sim, Tool tool, int x, int
     }
     if (BuildModeAvailable(tool))
     {
-        const int cost = BuildCellCost(s, sim, tool, x, y);
+        const int cost = BuildCellCost(s, tool, x, y);
         if (cost < 0 || kGround.Has(id))
             return offer;
         if (AutoDozable(id))
@@ -957,8 +941,8 @@ TileOffer OfferOnTile(const GameState& s, Simulation& sim, Tool tool, int x, int
     return offer;
 }
 
-std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Simulation& sim, Tool tool,
-                                                  const std::vector<std::pair<int, int>>& cells, int param)
+std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Tool tool,
+                                                  const std::vector<std::pair<int, int>>& cells)
 {
     std::map<int, int> prices;
     int cleared = 0; // the rocks and trees AutoDoze bulldozes first
@@ -966,7 +950,7 @@ std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Simulation
     {
         if (BuildShapeTileSkipped(s, tool, x, y))
             continue;
-        const int cost = BuildCellCost(s, sim, tool, x, y, param);
+        const int cost = BuildCellCost(s, tool, x, y);
         const bool dozed = cost >= 0 && AutoDozable(s.world.At(x, y).BaseTile());
         cleared += dozed;
         ++prices[cost >= 0 && !dozed ? cost : GetToolInfo(tool).cost];
@@ -977,25 +961,22 @@ std::vector<std::pair<int, int>> BuildShapePrices(const GameState& s, Simulation
     return result;
 }
 
-std::vector<bool> BuildShapeBlockedTiles(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param)
+std::vector<bool> BuildShapeBlockedTiles(const GameState& s, Tool tool, const std::vector<std::pair<int, int>>& cells)
 {
     std::vector<bool> blocked;
-    blocked.reserve(path.cells.size());
-    for (const auto& [x, y] : path.cells)
-    {
-        blocked.push_back(!BuildShapeTileSkipped(s, tool, x, y) && BuildCellCost(s, sim, tool, x, y, param) < 0);
-    }
+    blocked.reserve(cells.size());
+    for (const auto& [x, y] : cells)
+        blocked.push_back(!BuildShapeTileSkipped(s, tool, x, y) && BuildCellCost(s, tool, x, y) < 0);
     return blocked;
 }
 
-bool CanBuildStraightPath(const GameState& s, Simulation& sim, Tool tool, const BuildPath& path, int param, std::string* why)
+bool CanBuildShape(const GameState& s, Tool tool, const BuildPath& path, int param, std::string* why)
 {
     if (why)
         why->clear();
     if (path.cells.empty())
         return false;
-    (void)sim;
-    // Dry-run the whole route on a copy: this catches every refusal the real tools would give, including changing
+    // Dry-run the whole shape on a copy: this catches every refusal the real tools would give, including changing
     // tile shapes, AutoDoze, bridges, prompts and running out of money, without touching the live game state.
     GameState trial = s;
     Simulation trialSim(trial);
@@ -1013,7 +994,7 @@ bool CanBuildStraightPath(const GameState& s, Simulation& sim, Tool tool, const 
             return false;
         }
     }
-    return anyWork; // nothing to place at all is a failed Straight attempt for every tool
+    return anyWork; // nothing to place at all is a failed attempt for every tool
 }
 
 int BuildModeSelfTest()
@@ -1062,10 +1043,9 @@ int BuildModeSelfTest()
 
     GameState s;
     ground(s);
-    Simulation sim(s);
     std::printf("-- build modes: straight and shortest paths\n");
     auto expect = [&](const char* what, Tool tool, int sx, int sy, int tx, int ty, const std::vector<Cell>& want) {
-        const BuildPath p = PlanBuildPath(s, sim, tool, sx, sy, tx, ty);
+        const BuildPath p = PlanBuildPath(s, tool, sx, sy, tx, ty);
         check(p.cells == want, what);
     };
     expect("a horizontal drag builds the line from the press to the release", Tool::PavedRoad, 10, 10, 13, 10,
@@ -1077,33 +1057,30 @@ int BuildModeSelfTest()
     expect("a diagonal with a longer vertical leg turns after going straight down first", Tool::DirtRoad, 10, 10, 12, 15,
            { { 10, 10 }, { 10, 11 }, { 10, 12 }, { 10, 13 }, { 10, 14 }, { 10, 15 }, { 11, 15 }, { 12, 15 } });
 
-    const BuildPath fullRoad = PlanBuildPath(s, sim, Tool::PavedRoad, 10, 10, 13, 10);
-    check(CanBuildStraightPath(s, sim, Tool::PavedRoad, fullRoad), "a fully usable, affordable route passes the whole-route check");
+    const BuildPath fullRoad = PlanBuildPath(s, Tool::PavedRoad, 10, 10, 13, 10);
+    check(CanBuildShape(s, Tool::PavedRoad, fullRoad), "a fully usable, affordable route passes the whole-route check");
     GameState poor = s;
-    Simulation poorSim(poor);
     poor.cash = 119;
     std::string shortfall;
-    check(!CanBuildStraightPath(poor, poorSim, Tool::PavedRoad, fullRoad, 0, &shortfall) && shortfall == Tr("Not enough money."),
+    check(!CanBuildShape(poor, Tool::PavedRoad, fullRoad, 0, &shortfall) && shortfall == Tr("Not enough money."),
           "one coin short rejects the whole four-tile road with the existing Not enough money message");
-    const auto poorBlocked = BuildShapeBlockedTiles(poor, poorSim, Tool::PavedRoad, fullRoad);
+    const auto poorBlocked = BuildShapeBlockedTiles(poor, Tool::PavedRoad, fullRoad.cells);
     check(poorBlocked.size() == fullRoad.cells.size() && std::none_of(poorBlocked.begin(), poorBlocked.end(), [](bool b) { return b; }),
           "an unaffordable route has no blocked tiles to mark with obstacle crosses");
     poor.cash = 120;
-    check(CanBuildStraightPath(poor, poorSim, Tool::PavedRoad, fullRoad), "the exact price makes the whole road buildable");
+    check(CanBuildShape(poor, Tool::PavedRoad, fullRoad), "the exact price makes the whole road buildable");
 
     GameState detour;
     ground(detour);
     detour.world.At(14, 11).base = 131; // a tree blocks the far end of the usual horizontal-first L
-    Simulation detourSim(detour);
-    BuildPath around = PlanBuildPath(detour, detourSim, Tool::DirtRoad, 10, 10, 14, 12);
+    BuildPath around = PlanBuildPath(detour, Tool::DirtRoad, 10, 10, 14, 12);
     check(around.cells == std::vector<Cell>{ { 10, 10 }, { 10, 11 }, { 10, 12 }, { 11, 12 }, { 12, 12 }, { 13, 12 }, { 14, 12 } },
           "an obstacle makes the other one-turn diagonal path win");
 
     GameState blocked;
     ground(blocked);
     blocked.world.At(12, 10).base = 131;
-    Simulation blockedSim(blocked);
-    const BuildPath aroundRow = PlanBuildPath(blocked, blockedSim, Tool::DirtRoad, 10, 10, 15, 10);
+    const BuildPath aroundRow = PlanBuildPath(blocked, Tool::DirtRoad, 10, 10, 15, 10);
     bool adjacent = !aroundRow.cells.empty();
     for (size_t i = 1; i < aroundRow.cells.size(); ++i)
         adjacent = adjacent && std::abs(aroundRow.cells[i].first - aroundRow.cells[i - 1].first) +
@@ -1118,8 +1095,7 @@ int BuildModeSelfTest()
     ground(shortcut);
     for (const Cell& blockedCell : { Cell{ 1, 5 }, Cell{ 2, 1 }, Cell{ 2, 4 }, Cell{ 4, 3 }, Cell{ 4, 4 }, Cell{ 5, 2 }, Cell{ 5, 4 }, Cell{ 5, 6 } })
         shortcut.world.At(blockedCell.first, blockedCell.second).base = 131;
-    Simulation shortcutSim(shortcut);
-    const BuildPath shortWay = PlanBuildPath(shortcut, shortcutSim, Tool::DirtRoad, 1, 3, 5, 3);
+    const BuildPath shortWay = PlanBuildPath(shortcut, Tool::DirtRoad, 1, 3, 5, 3);
     check(shortWay.cells.size() == 11 && turns(shortWay.cells) == 4 && shortWay.cells.front() == Cell{ 1, 3 } &&
               shortWay.cells.back() == Cell{ 5, 3 },
           "a shorter ten-step, four-turn route wins over a longer twelve-step, three-turn route");
@@ -1127,27 +1103,26 @@ int BuildModeSelfTest()
     GameState wall;
     ground(wall);
     for (int y = 0; y < wall.world.size; ++y) wall.world.At(20, y).base = 131;
-    Simulation wallSim(wall);
-    check(PlanBuildPath(wall, wallSim, Tool::PavedRoad, 18, 10, 23, 10).cells.empty(),
+    check(PlanBuildPath(wall, Tool::PavedRoad, 18, 10, 23, 10).cells.empty(),
           "a wall across the whole map gives no path");
-    const BuildPath wallPreview = PlanStraightPreview(wall, wallSim, Tool::PavedRoad, 18, 10, 23, 10);
+    const BuildPath wallPreview = PlanStraightPreview(wall, Tool::PavedRoad, 18, 10, 23, 10);
     check(wallPreview.cells == std::vector<Cell>{ { 18, 10 }, { 19, 10 }, { 20, 10 }, { 21, 10 }, { 22, 10 }, { 23, 10 } },
           "the full route stays highlighted even when no buildable path exists at all");
-    check(!CanBuildStraightPath(wall, wallSim, Tool::PavedRoad, wallPreview), "an obstructed fallback route is rejected as a whole");
-    const BuildPath badStartPreview = PlanStraightPreview(wall, wallSim, Tool::PavedRoad, 20, 10, 23, 10);
+    check(!CanBuildShape(wall, Tool::PavedRoad, wallPreview), "an obstructed fallback route is rejected as a whole");
+    const BuildPath badStartPreview = PlanStraightPreview(wall, Tool::PavedRoad, 20, 10, 23, 10);
     check(badStartPreview.cells.empty(), "a press on an obstacle starts no preview, so it cannot show a red starting tile");
     BuildPath badStartTile;
     badStartTile.cells.emplace_back(20, 10);
-    check(!CanBuildStraightPath(wall, wallSim, Tool::PavedRoad, badStartTile), "an unusable pressed tile is rejected before a drag can start");
+    check(!CanBuildShape(wall, Tool::PavedRoad, badStartTile), "an unusable pressed tile is rejected before a drag can start");
     wall.world.At(20, 10).base = 15;
     wall.world.At(23, 10).base = 131;
-    check(PlanBuildPath(wall, wallSim, Tool::PavedRoad, 18, 10, 23, 10).cells.empty(),
+    check(PlanBuildPath(wall, Tool::PavedRoad, 18, 10, 23, 10).cells.empty(),
           "an obstacle on the released tile gives no placement path");
-    const BuildPath blockedPreview = PlanStraightPreview(wall, wallSim, Tool::PavedRoad, 18, 10, 23, 10);
+    const BuildPath blockedPreview = PlanStraightPreview(wall, Tool::PavedRoad, 18, 10, 23, 10);
     check(blockedPreview.cells == std::vector<Cell>{ { 18, 10 }, { 19, 10 }, { 20, 10 }, { 21, 10 }, { 22, 10 }, { 23, 10 } },
           "a held drag still previews the route when hovering an obstacle, ending on the blocked tile");
-    check(!CanBuildStraightPath(wall, wallSim, Tool::PavedRoad, blockedPreview), "a preview ending on an obstacle is rejected as a whole");
-    const auto straightBlocked = BuildShapeBlockedTiles(wall, wallSim, Tool::PavedRoad, blockedPreview);
+    check(!CanBuildShape(wall, Tool::PavedRoad, blockedPreview), "a preview ending on an obstacle is rejected as a whole");
+    const auto straightBlocked = BuildShapeBlockedTiles(wall, Tool::PavedRoad, blockedPreview.cells);
     check(straightBlocked.size() == blockedPreview.cells.size() && straightBlocked[5] &&
               std::count(straightBlocked.begin(), straightBlocked.end(), true) == 1,
           "the failed Straight preview flags its blocked target for the obstacle cross");
@@ -1155,26 +1130,26 @@ int BuildModeSelfTest()
     std::printf("-- build modes: tool-specific obstacles and costs\n");
     wall.world.At(23, 10).base = 15;
     wall.world.At(20, 10).base = 161; // a dirt road across the line: a ditch crosses it with a bridge
-    check(BuildCellCost(wall, wallSim, Tool::Ditch, 20, 10) == 40, "a ditch across an existing road is priced as a bridge");
-    const BuildPath bridged = PlanBuildPath(wall, wallSim, Tool::Ditch, 18, 10, 23, 10);
+    check(BuildCellCost(wall, Tool::Ditch, 20, 10) == 40, "a ditch across an existing road is priced as a bridge");
+    const BuildPath bridged = PlanBuildPath(wall, Tool::Ditch, 18, 10, 23, 10);
     check(bridged.cells == std::vector<Cell>{ { 18, 10 }, { 19, 10 }, { 20, 10 }, { 21, 10 }, { 22, 10 }, { 23, 10 } },
           "a ditch uses a bridge through an existing road instead of detouring");
-    check(BuildCellCost(wall, wallSim, Tool::PavedRoad, 20, 10) == -1, "a road cannot normally be built over an existing road");
+    check(BuildCellCost(wall, Tool::PavedRoad, 20, 10) == -1, "a road cannot normally be built over an existing road");
     const std::vector<Cell> roadRow{ { 18, 10 }, { 19, 10 }, { 20, 10 }, { 21, 10 }, { 22, 10 }, { 23, 10 } };
     check(BuildShapeTileSkipped(wall, Tool::PavedRoad, 20, 10),
           "an existing dirt road is the same road type and is skipped by Paved Road");
-    const BuildPath pavedOverDirt = PlanBuildPath(wall, wallSim, Tool::PavedRoad, 18, 10, 23, 10);
-    check(pavedOverDirt.cells == roadRow && CanBuildStraightPath(wall, wallSim, Tool::PavedRoad, pavedOverDirt),
+    const BuildPath pavedOverDirt = PlanBuildPath(wall, Tool::PavedRoad, 18, 10, 23, 10);
+    check(pavedOverDirt.cells == roadRow && CanBuildShape(wall, Tool::PavedRoad, pavedOverDirt),
           "Paved Road goes straight across an existing Dirt Road without rebuilding it");
-    const auto skippedBlocked = BuildShapeBlockedTiles(wall, wallSim, Tool::PavedRoad, pavedOverDirt);
+    const auto skippedBlocked = BuildShapeBlockedTiles(wall, Tool::PavedRoad, pavedOverDirt.cells);
     check(skippedBlocked.size() == pavedOverDirt.cells.size() &&
               std::none_of(skippedBlocked.begin(), skippedBlocked.end(), [](bool b) { return b; }),
           "a skipped same-kind road is not flagged as an obstacle");
     wall.world.At(20, 10).base = 150; // now a paved road across the line
     check(BuildShapeTileSkipped(wall, Tool::DirtRoad, 20, 10),
           "an existing paved road is the same road type and is skipped by Dirt Road");
-    const BuildPath dirtOverPaved = PlanBuildPath(wall, wallSim, Tool::DirtRoad, 18, 10, 23, 10);
-    check(dirtOverPaved.cells == roadRow && CanBuildStraightPath(wall, wallSim, Tool::DirtRoad, dirtOverPaved),
+    const BuildPath dirtOverPaved = PlanBuildPath(wall, Tool::DirtRoad, 18, 10, 23, 10);
+    check(dirtOverPaved.cells == roadRow && CanBuildShape(wall, Tool::DirtRoad, dirtOverPaved),
           "Dirt Road goes straight across an existing Paved Road without rebuilding it");
 
     GameState dz;
@@ -1182,11 +1157,11 @@ int BuildModeSelfTest()
     dz.world.At(12, 10).base = 131;
     dz.scalars["opt_autodoze"] = 1;
     Simulation dzSim(dz);
-    check(BuildCellCost(dz, dzSim, Tool::PavedRoad, 12, 10) == 55, "AutoDoze lets a road through a tree at the combined price");
-    const BuildPath dozed = PlanBuildPath(dz, dzSim, Tool::PavedRoad, 10, 10, 13, 10);
+    check(BuildCellCost(dz, Tool::PavedRoad, 12, 10) == 55, "AutoDoze lets a road through a tree at the combined price");
+    const BuildPath dozed = PlanBuildPath(dz, Tool::PavedRoad, 10, 10, 13, 10);
     check(dozed.cells.size() == 4, "AutoDoze clears trees along the planned straight road");
-    auto offers = [](const GameState& s, Simulation& sim, Tool tool, int x, int y, int cost, int bulldoze, bool bridge) {
-        const TileOffer o = OfferOnTile(s, sim, tool, x, y);
+    auto offers = [](const GameState& s, Tool tool, int x, int y, int cost, int bulldoze, bool bridge) {
+        const TileOffer o = OfferOnTile(s, tool, x, y);
         // what is shown must be what a press takes
         GameState paid = s;
         Simulation paidSim(paid);
@@ -1194,23 +1169,23 @@ int BuildModeSelfTest()
         const bool ok = ApplyTool(paid, paidSim, tool, x, y).ok;
         return o.cost == cost && o.bulldoze == bulldoze && o.bridge == bridge && (!ok || before - paid.cash == cost + bulldoze);
     };
-    check(offers(dz, dzSim, Tool::PavedRoad, 12, 10, 30, 25, false) && offers(dz, dzSim, Tool::Hay, 12, 10, GetToolInfo(Tool::Hay).cost, 25, false) &&
-              offers(dz, dzSim, Tool::PavedRoad, 11, 10, 30, 0, false),
+    check(offers(dz, Tool::PavedRoad, 12, 10, 30, 25, false) && offers(dz, Tool::Hay, 12, 10, GetToolInfo(Tool::Hay).cost, 25, false) &&
+              offers(dz, Tool::PavedRoad, 11, 10, 30, 0, false),
           "a hovered tree adds the bulldozing to the tool's price with AutoDoze on, bare ground does not");
     dz.scalars["opt_autodoze"] = 0;
-    check(offers(dz, dzSim, Tool::PavedRoad, 12, 10, 30, 0, false) && offers(dz, dzSim, Tool::Hay, 12, 10, GetToolInfo(Tool::Hay).cost, 0, false),
+    check(offers(dz, Tool::PavedRoad, 12, 10, 30, 0, false) && offers(dz, Tool::Hay, 12, 10, GetToolInfo(Tool::Hay).cost, 0, false),
           "with AutoDoze off a hovered tree adds nothing");
     dz.scalars["opt_autodoze"] = 1;
-    check(offers(wall, wallSim, Tool::Ditch, 20, 10, 40, 0, true) && offers(wall, wallSim, Tool::PavedRoad, 20, 10, 30, 0, false),
+    check(offers(wall, Tool::Ditch, 20, 10, 40, 0, true) && offers(wall, Tool::PavedRoad, 20, 10, 30, 0, false),
           "a ditch over a road is offered as a bridge, a road over a road is not");
     using Prices = std::vector<std::pair<int, int>>;
-    check(BuildShapePrices(dz, dzSim, Tool::PavedRoad, dozed.cells) == Prices{ { 30, 4 }, { 25, 1 } },
+    check(BuildShapePrices(dz, Tool::PavedRoad, dozed.cells) == Prices{ { 30, 4 }, { 25, 1 } },
           "the shown cost counts an AutoDoze tile at the plain price and the bulldozing on its own");
-    check(BuildShapePrices(dz, dzSim, Tool::PavedRoad, { { 12, 10 } }) == Prices{ { 30, 1 }, { 25, 1 } },
+    check(BuildShapePrices(dz, Tool::PavedRoad, { { 12, 10 } }) == Prices{ { 30, 1 }, { 25, 1 } },
           "a single AutoDoze tile shows its bulldozing on its own as well");
-    check(BuildShapePrices(wall, wallSim, Tool::Ditch, roadRow) == Prices{ { 40, 1 }, { 80, 5 } },
+    check(BuildShapePrices(wall, Tool::Ditch, roadRow) == Prices{ { 40, 1 }, { 80, 5 } },
           "the shown cost counts a bridge tile at the bridge price");
-    check(BuildShapePrices(wall, wallSim, Tool::PavedRoad, roadRow) == Prices{ { 30, 5 } },
+    check(BuildShapePrices(wall, Tool::PavedRoad, roadRow) == Prices{ { 30, 5 } },
           "the shown cost leaves out a skipped tile");
 
     {
@@ -1224,18 +1199,18 @@ int BuildModeSelfTest()
                 ApplyTool(pen, penSim, Tool::Fence, x, y);
         const bool gate = ApplyTool(pen, penSim, Tool::Gate, 13, 10).ok;
         const int gateTile = pen.world.At(13, 10).BaseTile();
-        check(gate && CanBuildStraightPath(pen, penSim, Tool::Fence, ring) &&
-                  BuildShapePrices(pen, penSim, Tool::Fence, ring.cells) == Prices{ { 50, 7 } },
+        check(gate && CanBuildShape(pen, Tool::Fence, ring) &&
+                  BuildShapePrices(pen, Tool::Fence, ring.cells) == Prices{ { 50, 7 } },
               "a fence Outline closes a pen that has a gate, and only the missing side is paid for");
         for (const auto& [x, y] : ring.cells)
             if (!BuildShapeTileSkipped(pen, Tool::Fence, x, y))
                 ApplyTool(pen, penSim, Tool::Fence, x, y);
         check(pen.world.At(13, 10).BaseTile() == gateTile, "the gate stays as it was");
-        const BuildPath through = PlanBuildPath(pen, penSim, Tool::PavedRoad, 13, 7, 13, 13);
-        check(through.cells.size() == 7 && CanBuildStraightPath(pen, penSim, Tool::PavedRoad, through) &&
-                  BuildShapePrices(pen, penSim, Tool::PavedRoad, through.cells) == Prices{ { 30, 6 } },
+        const BuildPath through = PlanBuildPath(pen, Tool::PavedRoad, 13, 7, 13, 13);
+        check(through.cells.size() == 7 && CanBuildShape(pen, Tool::PavedRoad, through) &&
+                  BuildShapePrices(pen, Tool::PavedRoad, through.cells) == Prices{ { 30, 6 } },
               "a road goes straight through the gate, which costs nothing");
-        const BuildPath beside = PlanBuildPath(pen, penSim, Tool::PavedRoad, 12, 7, 12, 13);
+        const BuildPath beside = PlanBuildPath(pen, Tool::PavedRoad, 12, 7, 12, 13);
         check(beside.cells.size() == 9, "a road that meets the fence goes round through the gate");
 
         GameState water;
@@ -1245,10 +1220,10 @@ int BuildModeSelfTest()
             ApplyTool(water, waterSim, Tool::Ditch, x, 10);
         const bool valve = ApplyTool(water, waterSim, Tool::Valve, 12, 10).ok;
         const int valveTile = water.world.At(12, 10).BaseTile();
-        const BuildPath row = PlanBuildPath(water, waterSim, Tool::Ditch, 10, 10, 18, 10);
-        check(valve && row.cells.size() == 9 && CanBuildStraightPath(water, waterSim, Tool::Ditch, row) &&
-                  BuildShapePrices(water, waterSim, Tool::Ditch, row.cells) == Prices{ { 80, 4 } } &&
-                  CanBuildStraightPath(water, waterSim, Tool::Ditch, PlanFillPreview(water, 10, 10, 18, 10)),
+        const BuildPath row = PlanBuildPath(water, Tool::Ditch, 10, 10, 18, 10);
+        check(valve && row.cells.size() == 9 && CanBuildShape(water, Tool::Ditch, row) &&
+                  BuildShapePrices(water, Tool::Ditch, row.cells) == Prices{ { 80, 4 } } &&
+                  CanBuildShape(water, Tool::Ditch, PlanFillPreview(water, 10, 10, 18, 10)),
               "a ditch is made longer straight over its valve");
         for (const auto& [x, y] : row.cells)
             if (!BuildShapeTileSkipped(water, Tool::Ditch, x, y))
@@ -1261,20 +1236,19 @@ int BuildModeSelfTest()
         trees.scalars["opt_autodoze"] = 1;
         for (int x = 11; x <= 20; ++x)
             trees.world.At(x, 10).base = 131;
-        Simulation treesSim(trees);
         auto total = [&](const BuildPath& p) {
             int sum = 0;
-            for (const auto& [price, n] : BuildShapePrices(trees, treesSim, Tool::PavedRoad, p.cells))
+            for (const auto& [price, n] : BuildShapePrices(trees, Tool::PavedRoad, p.cells))
                 sum += price * n;
             return sum;
         };
-        const BuildPath corner = PlanBuildPath(trees, treesSim, Tool::PavedRoad, 10, 10, 20, 15);
+        const BuildPath corner = PlanBuildPath(trees, Tool::PavedRoad, 10, 10, 20, 15);
         check(corner.cells.size() == 16 && turns(corner.cells) == 1 && total(corner) == 480,
               "with one turn either way the cheaper corner wins");
         for (int y = 11; y <= 15; ++y)
             trees.world.At(15, y).base = 131;
         trees.world.At(13, 15).base = 131;
-        const BuildPath neat = PlanBuildPath(trees, treesSim, Tool::PavedRoad, 10, 11, 14, 15);
+        const BuildPath neat = PlanBuildPath(trees, Tool::PavedRoad, 10, 11, 14, 15);
         check(neat.cells.size() == 9 && turns(neat.cells) == 1, "saving on a tree never adds a turn");
     }
     bool applied = !dozed.cells.empty();
@@ -1293,13 +1267,13 @@ int BuildModeSelfTest()
         ground(same);
         Simulation sameSim(same);
         const EditResult first = ApplyTool(same, sameSim, tool, 12, 10);
-        const BuildPath p = PlanBuildPath(same, sameSim, tool, 10, 10, 15, 10);
+        const BuildPath p = PlanBuildPath(same, tool, 10, 10, 15, 10);
         int need = 0;
         for (const auto& [x, y] : p.cells)
             if (!BuildShapeTileSkipped(same, tool, x, y))
                 ++need;
         bool ok = first.ok && p.cells == rowLine && need == 5 && BuildShapeTileSkipped(same, tool, 12, 10) &&
-                  CanBuildStraightPath(same, sameSim, tool, p);
+                  CanBuildShape(same, tool, p);
         const int64_t before = same.cash;
         if (ok)
             for (const auto& [x, y] : p.cells)
@@ -1311,7 +1285,7 @@ int BuildModeSelfTest()
         for (const auto& [x, y] : p.cells)
             allBuilt = allBuilt && BuildShapeTileSkipped(same, tool, x, y);
         check(ok && allBuilt, std::string("Straight skips an existing ") + GetToolInfo(tool).name + " tile, builds the other five and charges once each");
-        check(!CanBuildStraightPath(same, sameSim, tool, p),
+        check(!CanBuildShape(same, tool, p),
               std::string("Straight ") + GetToolInfo(tool).name + " with nothing left to place is rejected");
     }
 
@@ -1322,7 +1296,7 @@ int BuildModeSelfTest()
     int row = 4;
     for (Tool tool : supported)
     {
-        const BuildPath p = PlanBuildPath(every, everySim, tool, 20, row, 23, row);
+        const BuildPath p = PlanBuildPath(every, tool, 20, row, 23, row);
         allPlaced = allPlaced && p.cells.size() == 4;
         for (const auto& [x, y] : p.cells)
         {
@@ -1353,7 +1327,7 @@ int BuildModeSelfTest()
         ground(areaState);
         Simulation areaSim(areaState);
         const BuildPath area = PlanFillPreview(areaState, 24, 21, 22, 20);
-        bool ok = area.cells.size() == 6 && CanBuildStraightPath(areaState, areaSim, tool, area);
+        bool ok = area.cells.size() == 6 && CanBuildShape(areaState, tool, area);
         const int64_t before = areaState.cash;
         if (ok)
             for (const auto& [x, y] : area.cells)
@@ -1364,7 +1338,7 @@ int BuildModeSelfTest()
         for (const auto& [x, y] : area.cells)
             allDone = allDone && BuildShapeTileSkipped(areaState, tool, x, y);
         if (ok && allDone)
-            ok = !CanBuildStraightPath(areaState, areaSim, tool, area);
+            ok = !CanBuildShape(areaState, tool, area);
         if (!ok)
             fillAll = false;
     }
@@ -1380,22 +1354,21 @@ int BuildModeSelfTest()
     for (const auto& [x, y] : fillSkipBox.cells)
         if (!BuildShapeTileSkipped(fillSkip, Tool::Fence, x, y))
             ++fillSkipNew;
-    check(fillSkipBox.cells.size() == 6 && fillSkipNew == 4 && CanBuildStraightPath(fillSkip, fillSkipSim, Tool::Fence, fillSkipBox),
+    check(fillSkipBox.cells.size() == 6 && fillSkipNew == 4 && CanBuildShape(fillSkip, Tool::Fence, fillSkipBox),
           "Fill skips existing same-type tiles inside its rectangle and charges only for the four new ones");
 
     GameState fillBlocked;
     ground(fillBlocked);
     fillBlocked.world.At(23, 21).base = 131; // a tree blocks the rectangle without AutoDoze
-    Simulation fillBlockedSim(fillBlocked);
     const BuildPath blockedBox = PlanFillPreview(fillBlocked, 22, 20, 24, 21);
-    check(blockedBox.cells.size() == 6 && !CanBuildStraightPath(fillBlocked, fillBlockedSim, Tool::Fence, blockedBox),
+    check(blockedBox.cells.size() == 6 && !CanBuildShape(fillBlocked, Tool::Fence, blockedBox),
           "Fill keeps the whole rectangle highlighted when one tile blocks it, and rejects the whole rectangle");
-    const auto fillBlockedFlags = BuildShapeBlockedTiles(fillBlocked, fillBlockedSim, Tool::Fence, blockedBox);
+    const auto fillBlockedFlags = BuildShapeBlockedTiles(fillBlocked, Tool::Fence, blockedBox.cells);
     check(fillBlockedFlags.size() == blockedBox.cells.size() && fillBlockedFlags[4] &&
               std::count(fillBlockedFlags.begin(), fillBlockedFlags.end(), true) == 1,
           "the blocked Fill preview flags its blocked tile for an obstacle cross");
     fillBlocked.world.At(24, 20).base = 131; // a second tree in the same rectangle
-    const auto fillTwoFlags = BuildShapeBlockedTiles(fillBlocked, fillBlockedSim, Tool::Fence, blockedBox);
+    const auto fillTwoFlags = BuildShapeBlockedTiles(fillBlocked, Tool::Fence, blockedBox.cells);
     check(fillBlockedFlags.size() == 6 && fillTwoFlags[2] && fillTwoFlags[4] &&
               std::count(fillTwoFlags.begin(), fillTwoFlags.end(), true) == 2,
           "every blocked Fill tile is flagged, not just the first one");
@@ -1421,7 +1394,7 @@ int BuildModeSelfTest()
         Simulation outlineSim(outlineState);
         const BuildPath ring = PlanOutlinePreview(outlineState, 22, 20, 24, 22);
         const bool centerExcluded = std::find(ring.cells.begin(), ring.cells.end(), Cell{ 23, 21 }) == ring.cells.end();
-        bool ok = ring.cells.size() == 8 && centerExcluded && CanBuildStraightPath(outlineState, outlineSim, tool, ring);
+        bool ok = ring.cells.size() == 8 && centerExcluded && CanBuildShape(outlineState, tool, ring);
         const int64_t before = outlineState.cash;
         if (ok)
             for (const auto& [x, y] : ring.cells)
@@ -1432,7 +1405,7 @@ int BuildModeSelfTest()
         for (const auto& [x, y] : ring.cells)
             ringDone = ringDone && BuildShapeTileSkipped(outlineState, tool, x, y);
         if (ok && ringDone)
-            ok = !CanBuildStraightPath(outlineState, outlineSim, tool, ring);
+            ok = !CanBuildShape(outlineState, tool, ring);
         if (!ok)
             outlineAll = false;
     }
@@ -1448,25 +1421,23 @@ int BuildModeSelfTest()
     for (const auto& [x, y] : outlineSkipRing.cells)
         if (!BuildShapeTileSkipped(outlineSkip, Tool::Fence, x, y))
             ++outlineNew;
-    check(outlineSkipRing.cells.size() == 8 && outlineNew == 6 && CanBuildStraightPath(outlineSkip, outlineSkipSim, Tool::Fence, outlineSkipRing),
+    check(outlineSkipRing.cells.size() == 8 && outlineNew == 6 && CanBuildShape(outlineSkip, Tool::Fence, outlineSkipRing),
           "Outline skips existing same-type tiles on its perimeter and charges only for the six new ones");
 
     GameState outlineInterior;
     ground(outlineInterior);
     outlineInterior.world.At(23, 21).base = 131; // a tree in the hollow center is outside the outline entirely
-    Simulation outlineInteriorSim(outlineInterior);
     const BuildPath cleanRing = PlanOutlinePreview(outlineInterior, 22, 20, 24, 22);
-    check(cleanRing.cells.size() == 8 && CanBuildStraightPath(outlineInterior, outlineInteriorSim, Tool::Fence, cleanRing),
+    check(cleanRing.cells.size() == 8 && CanBuildShape(outlineInterior, Tool::Fence, cleanRing),
           "Outline ignores obstacles inside the hollow center because its interior is not part of the selection");
 
     GameState outlineBlocked;
     ground(outlineBlocked);
     outlineBlocked.world.At(23, 20).base = 131; // a tree on the perimeter blocks the ring
-    Simulation outlineBlockedSim(outlineBlocked);
     const BuildPath blockedRing = PlanOutlinePreview(outlineBlocked, 22, 20, 24, 22);
-    check(blockedRing.cells.size() == 8 && !CanBuildStraightPath(outlineBlocked, outlineBlockedSim, Tool::Fence, blockedRing),
+    check(blockedRing.cells.size() == 8 && !CanBuildShape(outlineBlocked, Tool::Fence, blockedRing),
           "Outline rejects the whole ring when one of its perimeter tiles is blocked");
-    const auto outlineBlockedFlags = BuildShapeBlockedTiles(outlineBlocked, outlineBlockedSim, Tool::Fence, blockedRing);
+    const auto outlineBlockedFlags = BuildShapeBlockedTiles(outlineBlocked, Tool::Fence, blockedRing.cells);
     check(outlineBlockedFlags.size() == blockedRing.cells.size() && outlineBlockedFlags[1] &&
               std::count(outlineBlockedFlags.begin(), outlineBlockedFlags.end(), true) == 1,
           "the blocked Outline preview flags the blocked perimeter tile, not the ring as a whole");
@@ -1477,8 +1448,7 @@ int BuildModeSelfTest()
         for (int y = 0; y < large.world.size; ++y)
             large.world.At(x, y).base = 15;
     large.cash = 0;
-    Simulation largeSim(large);
-    check(PlanBuildPath(large, largeSim, Tool::DirtRoad, 10, 10, 18, 14).cells.size() == 13,
+    check(PlanBuildPath(large, Tool::DirtRoad, 10, 10, 18, 14).cells.size() == 13,
           "the planner follows the larger world's grid too");
     return failures ? 1 : 0;
 }

@@ -3092,7 +3092,7 @@ int MapWindowUiSelfTest()
             tap(b.x + b.w / 2, b.y + b.h / 2);
         };
         tap(100, 220);
-        check(ui.CurrentBuildMode() == BuildMode::Fill && ui.ShapeDragActive(), "a tap on the farm starts a Fill path");
+        check(ui.CurrentBuildMode() == BuildMode::Fill && ui.ShapePending(), "a tap on the farm starts a Fill path");
         tap(180, 220);
         tick();
         const int one = roads();
@@ -3140,6 +3140,23 @@ int MapWindowUiSelfTest()
         tap(menu.x + menu.w / 2, menu.y + 8);
         check(ui.CurrentBuildMode() == BuildMode::Freeform && ui.ModePickerBox().y == up.y,
               "a mode can be chosen there, and the button returns to the top once the panel is gone");
+        const Rect corner = ui.ModePickerBox();
+        tap(corner.x + 8, corner.y + 8);
+        const Rect list = ui.ModeMenuBox();
+        const int before = roads();
+        send(ui, SDL_MOUSEBUTTONDOWN, list.x + list.w / 2, list.y + 8);
+        SDL_Event held{};
+        held.type = SDL_MOUSEMOTION;
+        held.motion.state = SDL_BUTTON_LMASK; // a finger never rests quite still
+        held.motion.x = list.x + list.w / 2 + 1;
+        held.motion.y = list.y + 9;
+        ui.HandleEvent(held);
+        send(ui, SDL_MOUSEBUTTONUP, list.x + list.w / 2 + 1, list.y + 9);
+        check(roads() == before && !ui.ShapePending() && !ui.PointerMarksTile(), "choosing a mode leaves the tile behind the menu alone, unmarked too");
+        tap(180, 320);
+        check(roads() == before + 1 && ui.PointerMarksTile(), "and the next tap on the farm works as always");
+        const Rect done = ui.BuildButtonBox(0);
+        tap(done.x + done.w / 2, done.y + done.h / 2);
         ui.SetPhone(false); // back to Fill by the shortcut
         ui.HandleEvent(e);
         ui.SetPhone(true);
@@ -3150,7 +3167,7 @@ int MapWindowUiSelfTest()
             send(ui, SDL_MOUSEBUTTONDOWN, x, 620);
             send(ui, SDL_MOUSEBUTTONUP, x, 620);
         }
-        check(ui.CurrentTool() == Tool::Bulldoze && !ui.ShapeDragActive(), "choosing the bulldozer drops the road's path");
+        check(ui.CurrentTool() == Tool::Bulldoze && !ui.ShapePending(), "choosing the bulldozer drops the road's path");
     }
     {
         GameState arrowState;
@@ -3206,16 +3223,16 @@ int MapWindowUiSelfTest()
         send(ui, SDL_MOUSEMOTION, 180, 300);
         check(at(ex, ey), "a held touch drags the end along");
         send(ui, SDL_MOUSEBUTTONUP, 180, 300);
-        check(!road(sx, sy) && arrowState.cash == before && ui.ShapeDragActive(), "and letting go builds nothing");
+        check(!road(sx, sy) && arrowState.cash == before && ui.ShapePending(), "and letting go builds nothing");
         press(6);
-        check(road(sx, sy) && road(ex, ey) && !ui.ShapeDragActive() && at(ex, ey), "a path is built and its end stays marked");
+        check(road(sx, sy) && road(ex, ey) && !ui.ShapePending() && at(ex, ey), "a path is built and its end stays marked");
         press(5);
-        check(!ui.ShapeDragActive() && ui.ShapeTileCount() == 0 && at(ex + 1, ey), "an arrow from the built end only moves the mark");
+        check(!ui.ShapePending() && ui.ShapeTileCount() == 0 && at(ex + 1, ey), "an arrow from the built end only moves the mark");
         press(5);
-        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(ex + 2, ey), "the next arrow starts a path on the bare tile");
+        check(ui.ShapePending() && ui.ShapeTileCount() == 2 && at(ex + 2, ey), "the next arrow starts a path on the bare tile");
         press(2);
         press(2);
-        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(ex, ey), "a path already started can go over a road");
+        check(ui.ShapePending() && ui.ShapeTileCount() == 2 && at(ex, ey), "a path already started can go over a road");
         press(1);
         check(!road(sx, sy) && !road(ex, ey) && at(sx, sy), "UNDO takes the built path back and marks its start");
         press(5);
@@ -3224,19 +3241,19 @@ int MapWindowUiSelfTest()
         arrowState.world.At(sx, sy).base = 150;
         arrowState.world.At(sx + 1, sy).base = 150;
         tap(100, 300);
-        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 1, "touching a road still starts a path there");
+        check(ui.ShapePending() && ui.ShapeTileCount() == 1, "touching a road still starts a path there");
         press(5);
-        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(sx + 1, sy), "and the arrows go on with it");
+        check(ui.ShapePending() && ui.ShapeTileCount() == 2 && at(sx + 1, sy), "and the arrows go on with it");
         tap(180, 300);
-        check(!road(ex, ey) && ui.ShapeDragActive() && at(ex, ey), "a second touch moves its end");
+        check(!road(ex, ey) && ui.ShapePending() && at(ex, ey), "a second touch moves its end");
         press(6);
-        check(road(ex, ey) && !ui.ShapeDragActive(), "and the tick builds it");
+        check(road(ex, ey) && !ui.ShapePending(), "and the tick builds it");
         press(1);
         check(at(sx, sy) && road(sx, sy) && !road(ex, ey), "UNDO marks the old road the path started on");
         press(5);
-        check(!ui.ShapeDragActive() && at(sx + 1, sy), "from there an arrow only moves the mark");
+        check(!ui.ShapePending() && at(sx + 1, sy), "from there an arrow only moves the mark");
         press(5);
-        check(!ui.ShapeDragActive() && at(sx + 2, sy), "along the whole old road");
+        check(!ui.ShapePending() && at(sx + 2, sy), "along the whole old road");
         press(5);
         check(ui.ShapeTileCount() == 2 && at(sx + 3, sy), "until it is on bare ground");
         press(0);
@@ -3246,11 +3263,11 @@ int MapWindowUiSelfTest()
         press(6);
         arrowState.world.At(tx + 1, ty).base = 131; // AutoDoze is off
         press(5);
-        check(below && road(tx, ty) && !ui.ShapeDragActive() && at(tx + 1, ty), "from a built tile an arrow moves the mark onto a tree");
+        check(below && road(tx, ty) && !ui.ShapePending() && at(tx + 1, ty), "from a built tile an arrow moves the mark onto a tree");
         press(5);
-        check(!ui.ShapeDragActive() && ui.ShapeTileCount() == 0 && at(tx + 2, ty), "from the tree an arrow only moves the mark too");
+        check(!ui.ShapePending() && ui.ShapeTileCount() == 0 && at(tx + 2, ty), "from the tree an arrow only moves the mark too");
         press(5);
-        check(ui.ShapeDragActive() && ui.ShapeTileCount() == 2 && at(tx + 3, ty), "and from the bare tile after it a path starts");
+        check(ui.ShapePending() && ui.ShapeTileCount() == 2 && at(tx + 3, ty), "and from the bare tile after it a path starts");
 
         std::printf("-- phone: the tick builds the path the arrows chose\n");
         auto roads = [&] {
@@ -3272,7 +3289,7 @@ int MapWindowUiSelfTest()
         press(5);
         const auto rich = arrowState.cash;
         press(6);
-        check(roads() == 3 && rich - arrowState.cash == 90 && at(sx + 2, sy) && !ui.ShapeDragActive(), "the tick builds the path");
+        check(roads() == 3 && rich - arrowState.cash == 90 && at(sx + 2, sy) && !ui.ShapePending(), "the tick builds the path");
         press(6);
         check(roads() == 3 && at(sx + 2, sy), "with no path pending it builds nothing");
         press(5);
@@ -3292,7 +3309,7 @@ int MapWindowUiSelfTest()
         press(5);
         press(5);
         press(6);
-        check(roads() == 0 && ui.ShapeDragActive() && ui.ShapeTileCount() == 3, "a blocked path is not built and stays to be changed");
+        check(roads() == 0 && ui.ShapePending() && ui.ShapeTileCount() == 3, "a blocked path is not built and stays to be changed");
 
         std::printf("-- phone: UNDO spends nothing it should not\n");
         clear();
@@ -3309,7 +3326,7 @@ int MapWindowUiSelfTest()
         check(roads() == 0 && arrowState.cash == 0, "and works once there is enough");
         arrowState.cash = 1000000;
         tap(180, 340);
-        check(roads() == 0 && arrowState.cash == 1000000 && ui.ShapeDragActive() && ui.ShapeTileCount() == 1 && at(ex, ty),
+        check(roads() == 0 && arrowState.cash == 1000000 && ui.ShapePending() && ui.ShapeTileCount() == 1 && at(ex, ty),
               "a tap after UNDO only chooses a new start");
         tap(100, 340);
         press(6);
@@ -3436,7 +3453,7 @@ int MapWindowUiSelfTest()
         ui.HandleEvent(e);
         status(300, 250);
         send(ui, SDL_MOUSEBUTTONDOWN, 300, 250);
-        check(ui.ShapeDragActive() && ui.StatusText() == "Bridge  Mode: Straight  Cost: 40", "pressing the tile keeps the same text");
+        check(ui.ShapePending() && ui.StatusText() == "Bridge  Mode: Straight  Cost: 40", "pressing the tile keeps the same text");
         send(ui, SDL_MOUSEBUTTONUP, 300, 250);
         hoverState.world.At(bx, by).base = 55; // water again, reached by a path from the tree's side
         status(400, 250);
@@ -3464,7 +3481,7 @@ int MapWindowUiSelfTest()
         send(ui, SDL_MOUSEBUTTONUP, 300, 250);
         bool named = true;
         for (Tool tool : { Tool::PavedRoad, Tool::DirtRoad, Tool::Ditch, Tool::Fence, Tool::Trees, Tool::Bulldoze })
-            named = named && OfferOnTile(hoverState, hoverSim, tool, bx, by).bridge ==
+            named = named && OfferOnTile(hoverState, tool, bx, by).bridge ==
                                  (tool == Tool::PavedRoad || tool == Tool::DirtRoad || tool == Tool::Ditch);
         check(named, "only the road and ditch tools name a bridge");
 
