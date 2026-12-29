@@ -1205,8 +1205,7 @@ int GameUi::BuildModeMenuModeAt(int x, int y) const
 }
 
 // Each icon is a tile face with a 3 x 3 grid of simplified placed-tool micro-tiles, in the colors of the player's
-// SimFarm edition (engine/images/<edition>/build-modes/<tool>_<mode>.png). The build embeds the PNGs as fixed RGB
-// pixels in buildmode_icons_builtin.cpp; fixed colors keep them out of weather palettes.
+// SimFarm edition (engine/images/<edition>/build-modes/<tool>_<mode>.png).
 static int BuildModeIconTool(Tool tool)
 {
     switch (tool)
@@ -1223,10 +1222,9 @@ static int BuildModeIconTool(Tool tool)
 static void DrawBuildModeIcon(Gfx& g, Tool tool, int mode, int x, int y)
 {
     const int edition = g.Mega() && g.Mega()->WindowsEdition() ? 1 : 0;
-    const uint32_t* pixels = kBuildModeIcons[edition][BuildModeIconTool(tool)][mode];
-    std::vector<uint32_t> argb(pixels, pixels + kBuildModeIconWidth * kBuildModeIconHeight);
-    g.DrawPixels(argb, kBuildModeIconWidth, kBuildModeIconHeight, x, y, kBuildModeIconWidth,
-                 kBuildModeIconHeight);
+    const std::vector<uint32_t>& icon = BuildModeIcon(edition, BuildModeIconTool(tool), mode);
+    if (!icon.empty())
+        g.DrawPixels(icon, kBuildModeIconSize, kBuildModeIconSize, x, y, kBuildModeIconSize, kBuildModeIconSize);
 }
 
 // the picker's dropdown arrow, its middle column at cx

@@ -5,6 +5,7 @@
 // Box positions were measured on the pictures; every label is part of the picture itself.
 #include "ui/Windows.h"
 #include "ui/GameUi.h"
+#include "ui/BuildModeIcons.h"
 #include "ui/ModernFont.h"
 #include "core/Lang.h"
 #include "audio/Sound.h"
@@ -3001,6 +3002,13 @@ int MapWindowUiSelfTest()
             if (sound == "click.voc")
                 ++clicks;
         };
+        std::printf("-- build-mode icons\n");
+        std::set<std::vector<uint32_t>> icons;
+        for (int edition = 0; edition < kBuildModeIconEditionCount; ++edition)
+            for (int tool = 0; tool < kBuildModeIconToolCount; ++tool)
+                for (int mode = 0; mode < kBuildModeIconModeCount; ++mode)
+                    icons.insert(BuildModeIcon(edition, tool, mode));
+        check(icons.size() == 40 && !icons.count({}), "all 40 icons are built in and can be read, each a different picture");
         std::printf("-- build-mode keyboard shortcuts\n");
         // Palette cell 2 is Paved Road (the second pair of tools); it supports all four modes.
         send(ui, SDL_MOUSEBUTTONDOWN, 12, 110);

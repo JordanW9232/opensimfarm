@@ -8,7 +8,6 @@
 # Needs the Emscripten SDK (https://emscripten.org, no admin rights needed):
 #   git clone https://github.com/emscripten-core/emsdk.git ~/tools/emsdk
 #   ~/tools/emsdk/emsdk install 6.0.13 && ~/tools/emsdk/emsdk activate 6.0.13
-# and Python 3 with Pillow (python3-pil on Debian/Ubuntu, python3-pillow on Fedora).
 # SDL2 comes with Emscripten (downloaded on the first build). To try it, serve site/ with any web server, e.g.
 #   python3 -m http.server 8000 --directory site      then open http://localhost:8000/play/
 set -euo pipefail

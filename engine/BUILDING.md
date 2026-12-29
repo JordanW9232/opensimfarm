@@ -6,9 +6,6 @@ The short version is in [README.md](../README.md). This file has the details.
 The source is in `engine/`. The Linux steps were tested on Fedora 44 and Ubuntu 24.04; the installers for both
 systems are built on Linux. Build folders (`engine/build*`) and packages (`engine/dist/`) are not tracked.
 
-Every build, the browser version included, needs Python 3 with Pillow, which embeds the build-mode icons:
-`python3-pil` on Debian/Ubuntu, `python3-pillow` on Fedora, or `python -m pip install Pillow` on Windows.
-
 ### The desktop game
 Linux, with a C++17 compiler, CMake 3.16+ and the SDL2 development package (`libsdl2-dev` on Debian/Ubuntu,
 `SDL2-devel` or `sdl2-compat-devel` on Fedora):
@@ -206,4 +203,4 @@ build, `./build/opensimfarm --langtest` checks that every translation uses lette
 its text, and fits the place it is drawn in.
 
 ## Third-party parts
-Built into the program: the fonts on offer in Options > Advanced, Space Mono, IBM Plex Mono, JetBrains Mono and Press Start 2P (each under the SIL Open Font License 1.1, with its licence beside it in `engine/src/third_party/fonts/<font>/OFL.txt`; the packages include them as FONT-LICENSE.txt), and stb_truetype (public domain / MIT, `engine/src/third_party/stb_truetype.h`), which draws them.
+Built into the program: the fonts on offer in Options > Advanced, Space Mono, IBM Plex Mono, JetBrains Mono and Press Start 2P (each under the SIL Open Font License 1.1, with its licence beside it in `engine/src/third_party/fonts/<font>/OFL.txt`; the packages include them as FONT-LICENSE.txt), and stb_truetype (public domain / MIT, `engine/src/third_party/stb_truetype.h`), which draws them; and stb_image (public domain / MIT, `engine/src/third_party/stb_image.h`), which reads the build-mode icons.

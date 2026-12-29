@@ -1,22 +1,18 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace osf {
 
-constexpr int kBuildModeIconWidth = 24;
-constexpr int kBuildModeIconHeight = 24;
-constexpr int kBuildModeIconModeCount = 4;
-constexpr int kBuildModeIconToolCount = 5;
+constexpr int kBuildModeIconSize = 24;
 constexpr int kBuildModeIconEditionCount = 2;
+constexpr int kBuildModeIconToolCount = 5;
+constexpr int kBuildModeIconModeCount = 4;
 
-// Fixed 0xFFRRGGBB pixels of the PNGs in engine/images/<edition>/build-modes: the DOS edition's set (dos), then the
-// Windows edition's (windows), which has that edition's colors and flat icon faces. Each is in tool order:
-// Paved Road, Dirt Road, Fence, Ditch, Trees; and BuildMode order: Freeform, Straight, Fill, Outline.
-// Each icon keeps its edition's tile face and shows a 3 x 3 grid of simplified placed-tool micro-tiles.
-// Generated at build time by tools/EmbedBuildModeIcons.cmake.
-// Fixed true colours keep these icons independent of the weather/play palette.
-extern const std::uint32_t kBuildModeIcons[kBuildModeIconEditionCount][kBuildModeIconToolCount][kBuildModeIconModeCount]
-                                          [kBuildModeIconWidth * kBuildModeIconHeight];
+// The 0xFFRRGGBB pixels of an icon in engine/images/<edition>/build-modes (empty if it cannot be read). Edition: 0 DOS,
+// 1 Windows, which has that edition's colors and flat icon faces. Tool: Paved Road, Dirt Road, Fence, Ditch, Trees.
+// Mode: BuildMode order. The colors are fixed: the weather's palette does not touch them.
+const std::vector<std::uint32_t>& BuildModeIcon(int edition, int tool, int mode);
 
 } // namespace osf
