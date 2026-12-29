@@ -81,10 +81,10 @@ foreach(edition dos windows)
         endforeach()
     endforeach()
 endforeach()
-set(OSF_BUILDMODE_ICONS_CPP ${CMAKE_CURRENT_BINARY_DIR}/buildmode_icons_builtin.cpp)
-add_custom_command(OUTPUT ${OSF_BUILDMODE_ICONS_CPP}
-    COMMAND ${CMAKE_COMMAND} "-DOUT=${OSF_BUILDMODE_ICONS_CPP}" "-DFILES=${OSF_BUILDMODE_ICON_FILES}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedBuildModeIcons.cmake
-    DEPENDS ${OSF_BUILDMODE_ICON_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedBuildModeIcons.cmake VERBATIM)
+set(OSF_IMAGE_CPP ${CMAKE_CURRENT_BINARY_DIR}/image_builtin.cpp)
+add_custom_command(OUTPUT ${OSF_IMAGE_CPP}
+    COMMAND ${CMAKE_COMMAND} "-DOUT=${OSF_IMAGE_CPP}" "-DFILES=${OSF_BUILDMODE_ICON_FILES}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedImages.cmake
+    DEPENDS ${OSF_BUILDMODE_ICON_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/tools/EmbedImages.cmake VERBATIM)
 
 add_executable(opensimfarm
     src/main.cpp
@@ -120,7 +120,7 @@ add_executable(opensimfarm
     src/game/WorldGen.cpp
     src/ui/GameUi.cpp
     src/ui/BuildModeIcons.cpp
-    ${OSF_BUILDMODE_ICONS_CPP}
+    ${OSF_IMAGE_CPP}
     src/ui/Gfx.cpp
     src/ui/PictureText.cpp
     src/ui/LangTest.cpp

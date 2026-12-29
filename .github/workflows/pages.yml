@@ -6,7 +6,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ["site/**", "engine/src/**", "engine/images/**", "engine/lang/**", "engine/music/**", "engine/CMakeLists.txt", "engine/tools/build_web.sh", "engine/tools/Embed*.cmake", ".github/workflows/pages.yml"]
+    paths: ["site/**", "engine/src/**", "engine/images/**", "engine/lang/**", "engine/music/**", "engine/CMakeLists.txt", "engine/tools/build_web.sh", "engine/tools/EmbedFont.cmake", "engine/tools/EmbedImages.cmake", "engine/tools/EmbedLang.cmake", "engine/tools/EmbedMusic.cmake", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

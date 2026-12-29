@@ -20,13 +20,13 @@
 
 namespace osf {
 
-struct BuiltinIcon { const unsigned char* data; unsigned long size; };
-extern const BuiltinIcon kBuiltinIcons[];
-extern const int kBuiltinIconCount;
+struct BuiltinImage { const unsigned char* data; unsigned long size; };
+extern const BuiltinImage kBuiltinImages[];
+extern const int kBuiltinImageCount;
 
 namespace {
 
-std::vector<std::uint32_t> Decode(const BuiltinIcon& icon)
+std::vector<std::uint32_t> Decode(const BuiltinImage& icon)
 {
     int w = 0, h = 0, channels = 0;
     unsigned char* rgb = stbi_load_from_memory(icon.data, static_cast<int>(icon.size), &w, &h, &channels, 3);
@@ -44,8 +44,8 @@ const std::vector<std::uint32_t>& BuildModeIcon(int edition, int tool, int mode)
 {
     static const std::vector<std::vector<std::uint32_t>> icons = [] {
         std::vector<std::vector<std::uint32_t>> all(kBuildModeIconEditionCount * kBuildModeIconToolCount * kBuildModeIconModeCount);
-        for (int i = 0; i < kBuiltinIconCount && i < static_cast<int>(all.size()); ++i)
-            all[i] = Decode(kBuiltinIcons[i]);
+        for (int i = 0; i < kBuiltinImageCount && i < static_cast<int>(all.size()); ++i)
+            all[i] = Decode(kBuiltinImages[i]);
         return all;
     }();
     return icons[(edition * kBuildModeIconToolCount + tool) * kBuildModeIconModeCount + mode];
