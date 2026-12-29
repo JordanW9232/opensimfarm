@@ -1,4 +1,4 @@
-# Writes buildmode_icons_builtin.cpp: the build-mode PNGs in engine/images/build-modes as fixed ARGB words
+# Writes buildmode_icons_builtin.cpp: the build-mode PNGs in engine/images/<edition>/build-modes as fixed ARGB words
 # (see src/ui/BuildModeIcons.h). FILES is the DOS edition's set, then the Windows edition's. Each is grouped by tool in
 # tool order, with four modes per tool in BuildMode order:
 # Paved Road, Dirt Road, Fence, Ditch, Trees; each Freeform, Straight, Fill, Outline.
@@ -7,7 +7,7 @@
 if(NOT DEFINED OUT OR NOT DEFINED FILES OR NOT DEFINED PYTHON)
     message(FATAL_ERROR "EmbedBuildModeIcons.cmake needs -DOUT, -DFILES and -DPYTHON")
 endif()
-set(body "// made by tools/EmbedBuildModeIcons.cmake from engine/images/build-modes/*/*.png - do not edit\n#include \"ui/BuildModeIcons.h\"\n\nnamespace osf {\nconst std::uint32_t kBuildModeIcons[kBuildModeIconEditionCount][kBuildModeIconToolCount][kBuildModeIconModeCount][kBuildModeIconWidth * kBuildModeIconHeight] = {\n")
+set(body "// made by tools/EmbedBuildModeIcons.cmake from engine/images/*/build-modes/*.png - do not edit\n#include \"ui/BuildModeIcons.h\"\n\nnamespace osf {\nconst std::uint32_t kBuildModeIcons[kBuildModeIconEditionCount][kBuildModeIconToolCount][kBuildModeIconModeCount][kBuildModeIconWidth * kBuildModeIconHeight] = {\n")
 set(n 0)
 foreach(f IN LISTS FILES)
     set(raw "${OUT}.${n}.rgb")
@@ -24,7 +24,7 @@ foreach(f IN LISTS FILES)
     endif()
     string(REGEX REPLACE "([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])" "0xFF\\1," hex "${hex}")
     get_filename_component(name "${f}" NAME)
-    get_filename_component(edition "${f}" DIRECTORY)
+    get_filename_component(edition "${f}/../.." ABSOLUTE)
     get_filename_component(edition "${edition}" NAME)
     math(EXPR mode "${n} % 4")
     math(EXPR icon "${n} % 20")
